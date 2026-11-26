@@ -820,7 +820,9 @@ def show():
     global _panel
     if cmds.workspaceControl(WORKSPACE_CONTROL, query=True, exists=True):
         cmds.workspaceControl(WORKSPACE_CONTROL, edit=True, close=True)
-        cmds.deleteUI(WORKSPACE_CONTROL, control=True)
+        # With retain=False closing already deleted it; a docked one may remain.
+        if cmds.workspaceControl(WORKSPACE_CONTROL, query=True, exists=True):
+            cmds.deleteUI(WORKSPACE_CONTROL, control=True)
     _panel = TrainPanel()
     _panel.show(dockable=True, floating=True, width=420, height=760, retain=False)
     return _panel
