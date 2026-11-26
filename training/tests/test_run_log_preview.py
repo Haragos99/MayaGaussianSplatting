@@ -46,3 +46,40 @@ def test_save_image_and_comparison_roundtrip(tmp_path) -> None:
 
     jpg = save_comparison(image, image, tmp_path / "cmp.jpg")
     assert Image.open(jpg).size == (3 * 16 + 2 * GAP, 16 + LABEL_HEIGHT)
+
+
+def test_replace_file_retries_while_target_is_locked(tmp_path, monkeypatch) -> None:
+    import os
+    from gstrain import run_log
+
+    real_replace = os.replace
+    calls = []
+
+    def flaky_replace(source, target):
+        calls.append(target)
+        if len(calls) < 3:  # a reader has the file open for the first two tries
+            raise PermissionError(5, "Access is denied")
+        real_replace(source, target)
+
+    monkeypatch.setattr(run_log.os, "replace", flaky_replace)
+    with RunLog(tmp_path / "run") as log:
+        log.status("done", iteration=1)
+    assert len(calls) == 3
+    assert json.loads((tmp_path / "run" / "status.json").read_text())["state"] == "done"
+
+
+def test_running_status_survives_a_locked_file(tmp_path, monkeypatch) -> None:
+    from gstrain import run_log
+
+    def always_locked(source, target, *args, **kwargs):
+        raise PermissionError(5, "Access is denied")
+
+    monkeypatch.setattr(run_log, "replace_file", always_locked)
+    with RunLog(tmp_path / "run") as log:
+        log.status("running", iteration=1)  # skipped, not fatal
+        try:
+            log.status("done", iteration=2)
+        except PermissionError:
+            pass
+        else:
+            raise AssertionError("final states must not be dropped silently")

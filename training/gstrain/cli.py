@@ -1,6 +1,5 @@
 import argparse
 import json
-import os
 import shutil
 import sys
 import time
@@ -20,7 +19,7 @@ from .model import initialize_gaussians
 from .model_torch import TorchGaussianModel
 from .preview import compose, save_comparison
 from .render.renderer_torch import render_gaussians
-from .run_log import RunLog
+from .run_log import RunLog, replace_file
 from .strategy_mcmc import MCMCConfig
 from .torch_utils import choose_device, describe_device
 from .train import (
@@ -48,7 +47,7 @@ def save_preview(rendered, target, previews: Path, iteration: int) -> Path:
     path = save_comparison(rendered, target, previews / f"iter_{iteration:06d}.jpg")
     temporary = previews / (LATEST_PREVIEW + ".tmp")
     shutil.copyfile(path, temporary)
-    os.replace(temporary, previews / LATEST_PREVIEW)
+    replace_file(temporary, previews / LATEST_PREVIEW)
     return path
 
 
