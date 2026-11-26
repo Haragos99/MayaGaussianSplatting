@@ -1,5 +1,7 @@
 import argparse
 import json
+import os
+import shutil
 import sys
 import time
 import traceback
@@ -33,6 +35,23 @@ def _images_dir(data, images: Path | None) -> Path:
     return images_dir
 
 
+STOP_FILE = "STOP"
+LATEST_PREVIEW = "latest.jpg"
+
+
+def save_preview(rendered, target, previews: Path, iteration: int) -> Path:
+    """Write previews/iter_NNNNNN.jpg and refresh previews/latest.jpg.
+
+    latest.jpg is replaced atomically so a viewer (the Maya panel) polling a
+    fixed path never reads a half-written image.
+    """
+    path = save_comparison(rendered, target, previews / f"iter_{iteration:06d}.jpg")
+    temporary = previews / (LATEST_PREVIEW + ".tmp")
+    shutil.copyfile(path, temporary)
+    os.replace(temporary, previews / LATEST_PREVIEW)
+    return path
+
+
 def build_config(args) -> TrainConfig:
     densification = DensificationConfig.for_iterations(
         args.iterations,
@@ -59,6 +78,11 @@ def build_config(args) -> TrainConfig:
 def command_train(args) -> Path:
     out = Path(args.model)
     run_log = RunLog(out)
+    # A STOP left over from an earlier run would end this one immediately.
+    stop_file = out / STOP_FILE
+    stop_file.unlink(missing_ok=True)
+    (out / "previews" / LATEST_PREVIEW).unlink(missing_ok=True)
+    stopped = False
     run_log.status("starting")
     config = build_config(args)
     run_log.write_json("cfg_args.json", {k: str(v) for k, v in vars(args).items() if k != "func"})
@@ -106,9 +130,15 @@ def command_train(args) -> Path:
                         preview_view.camera, model,
                         background=background_color(name, device), **render_options(config),
                     )
-                save_comparison(rendered, preview_view.image, out / "previews" / f"iter_{iteration:06d}.jpg")
+                save_preview(rendered, preview_view.image, out / "previews", iteration)
             if iteration in save_at:
                 write_ply(out / "point_cloud" / f"iteration_{iteration}" / "point_cloud.ply", model, args.up_axis)
+
+        def should_stop(_iteration: int) -> bool:
+            # Graceful stop: `touch <model>/STOP` and the run exports what it has.
+            nonlocal stopped
+            stopped = stop_file.exists()
+            return stopped
 
         def checkpoint(iteration: int, model_, optimizer) -> None:
             save_checkpoint(out / f"chkpnt{iteration}.pt", model_, optimizer, iteration)
@@ -125,6 +155,7 @@ def command_train(args) -> Path:
             checkpoint=checkpoint,
             checkpoint_every=args.checkpoint_every,
             resume=resume,
+            should_stop=should_stop,
         )
         elapsed = time.time() - started
 
@@ -141,10 +172,13 @@ def command_train(args) -> Path:
             "test_views": len(test_views),
             "resolution": [camera.width, camera.height],
             "strategy": config.strategy,
+            "stopped_early": stopped,
             **({f"test_{k}": v for k, v in evaluate(model, test_views, config).items()} if test_views else {}),
         }
         run_log.write_json("metrics.json", metrics)
-        run_log.status("done", iteration=final_iteration, splats=len(model), ply=str(final))
+        if stopped:
+            stop_file.unlink(missing_ok=True)
+        run_log.status("stopped" if stopped else "done", iteration=final_iteration, splats=len(model), ply=str(final))
         print(json.dumps(metrics, indent=2))
         print(f"wrote {final}")
         return final

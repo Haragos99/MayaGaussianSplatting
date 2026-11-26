@@ -136,3 +136,38 @@ def test_missing_images_folder_is_reported(tiny_scene, tmp_path) -> None:
     with pytest.raises(FileNotFoundError, match="image directory"):
         _train(tiny_scene, out, 3, "--images", str(tmp_path / "nope"))
     assert json.loads((out / "status.json").read_text())["state"] == "error"
+
+
+def test_cli_train_writes_latest_preview(tiny_scene, tmp_path) -> None:
+    out = tmp_path / "preview"
+    cli.main(["train", "-s", str(tiny_scene), "-m", str(out), "--iterations", "8", "--max-edge", "32",
+              "--preview-every", "4", "--eval-every", "0", "--save-iterations"])
+    previews = out / "previews"
+    assert (previews / "iter_000004.jpg").is_file()
+    assert (previews / "latest.jpg").read_bytes() == (previews / "iter_000008.jpg").read_bytes()
+    assert not (previews / "latest.jpg.tmp").exists()
+
+
+def test_cli_train_stop_file_exports_early(tiny_scene, tmp_path, monkeypatch) -> None:
+    out = tmp_path / "stopped"
+    out.mkdir()
+    (out / "STOP").write_text("")  # stale: must be cleared, not end the run at once
+
+    original = cli.save_preview
+
+    def save_and_request_stop(rendered, target, previews, iteration):
+        path = original(rendered, target, previews, iteration)
+        if iteration == 5:
+            (out / "STOP").write_text("")
+        return path
+
+    monkeypatch.setattr(cli, "save_preview", save_and_request_stop)
+    _train(tiny_scene, out, 20, "--preview-every", "1")
+
+    status = json.loads((out / "status.json").read_text())
+    assert status["state"] == "stopped" and status["iteration"] == 5
+    assert (out / "point_cloud.ply").is_file()
+    assert (out / "point_cloud/iteration_5/point_cloud.ply").is_file()
+    assert json.loads((out / "metrics.json").read_text())["stopped_early"] is True
+    assert not (out / "STOP").exists()
+    assert any("stop requested" in r.get("event", "") for r in _records(out))

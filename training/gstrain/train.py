@@ -217,11 +217,14 @@ def train(
     checkpoint: Callable[[int, TorchGaussianModel, torch.optim.Optimizer], None] | None = None,
     checkpoint_every: int = 0,
     resume: dict | None = None,
+    should_stop: Callable[[int], bool] | None = None,
 ) -> list[float]:
     """Optimise `model` on `views`. Returns the per-iteration training loss.
 
     `on_iteration(step, loss)` is called after every iteration (step is
-    0-based). `test_views` are evaluated every `config.eval_every` iterations
+    0-based). `should_stop(iteration)` is asked after every iteration; when it
+    returns True training ends early but normally (final eval, no exception),
+    so the caller can still export. `test_views` are evaluated every `config.eval_every` iterations
     and at the end. `resume` is a checkpoint dict from checkpoint.load_checkpoint
     (model parameters must already be restored into `model`).
     """
@@ -348,6 +351,10 @@ def train(
 
             if on_iteration is not None:
                 on_iteration(iteration - 1, loss_value)
+
+            if should_stop is not None and iteration != total and should_stop(iteration):
+                note(f"iteration {iteration}: stop requested, finishing early")
+                break
 
         run_eval()
     except KeyboardInterrupt:
