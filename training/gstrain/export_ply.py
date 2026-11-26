@@ -4,6 +4,7 @@ import numpy as np
 import torch
 
 from .model_torch import TorchGaussianModel
+from .run_log import replace_file
 from .sh import C0 as SH_C0
 
 UP_AXES = ("colmap", "maya-y")
@@ -91,9 +92,13 @@ def write_ply(path: str | Path, model: TorchGaussianModel, up_axis: str = "colma
     header += [f"property float {name}" for name in names]
     header += ["end_header", ""]
 
-    with path.open("wb") as handle:
+    # Write-then-rename: Maya may load this path while training is running
+    # (live snapshots), and must never see a half-written file.
+    temporary = path.with_name(path.name + ".tmp")
+    with temporary.open("wb") as handle:
         handle.write("\n".join(header).encode("ascii"))
         handle.write(np.ascontiguousarray(data, dtype="<f4").tobytes())
+    replace_file(temporary, path)
 
     return path
 

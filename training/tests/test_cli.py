@@ -171,3 +171,9 @@ def test_cli_train_stop_file_exports_early(tiny_scene, tmp_path, monkeypatch) ->
     assert json.loads((out / "metrics.json").read_text())["stopped_early"] is True
     assert not (out / "STOP").exists()
     assert any("stop requested" in r.get("event", "") for r in _records(out))
+
+
+def test_cli_exports_leave_no_temporary_files(trained_run) -> None:
+    # write_ply goes through <name>.tmp + rename so Maya never loads half a file.
+    assert not list(trained_run.rglob("*.tmp"))
+    assert read_ply(trained_run / "point_cloud.ply")["x"].size > 0
