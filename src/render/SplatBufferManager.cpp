@@ -1,107 +1,176 @@
 #include "SplatBufferManager.h"
 
+#include <maya/MGlobal.h>
+
+#include <algorithm>
+#include <cctype>
+#include <string>
+
 namespace GS
 {
+    namespace
+    {
+        // Trailing number of a semantic such as "TEXCOORD2", or -1.
+        int trailingIndex(const MString& text)
+        {
+            const std::string value = text.asChar();
+
+            std::size_t start = value.size();
+            while (start > 0 && std::isdigit(static_cast<unsigned char>(value[start - 1])))
+            {
+                --start;
+            }
+
+            return start < value.size() ? std::stoi(value.substr(start)) : -1;
+        }
+    }
+
     SplatBufferManager::SplatBufferManager()
         : m_vertexCount(0)
         , m_indexCount(0)
     {
+        useDefaultLayout(m_streams);
     }
+
+
+    void SplatBufferManager::useDefaultLayout(std::vector<StreamBuffer>& streams)
+    {
+        using MHWRender::MGeometry;
+        using MHWRender::MVertexBufferDescriptor;
+
+        streams.clear();
+        streams.push_back({ Stream::Center, MVertexBufferDescriptor("", MGeometry::kPosition, MGeometry::kFloat, 3), nullptr });
+        streams.push_back({ Stream::CovA, MVertexBufferDescriptor("", MGeometry::kNormal, MGeometry::kFloat, 3), nullptr });
+        streams.push_back({ Stream::CovB, MVertexBufferDescriptor("", MGeometry::kTangent, MGeometry::kFloat, 3), nullptr });
+        streams.push_back({ Stream::Corner, MVertexBufferDescriptor("", MGeometry::kTexture, "TEXCOORD0", MGeometry::kFloat, 2), nullptr });
+        streams.push_back({ Stream::Color, MVertexBufferDescriptor("", MGeometry::kColor, MGeometry::kFloat, 4), nullptr });
+        streams.push_back({ Stream::Sh1Basis0, MVertexBufferDescriptor("", MGeometry::kTexture, "TEXCOORD1", MGeometry::kFloat, 3), nullptr });
+        streams.push_back({ Stream::Sh1Basis1, MVertexBufferDescriptor("", MGeometry::kTexture, "TEXCOORD2", MGeometry::kFloat, 3), nullptr });
+        streams.push_back({ Stream::Sh1Basis2, MVertexBufferDescriptor("", MGeometry::kTexture, "TEXCOORD3", MGeometry::kFloat, 3), nullptr });
+    }
+
+
+    void SplatBufferManager::setLayout(const MHWRender::MVertexBufferDescriptorList& required)
+    {
+        releaseVertices();
+
+        if (required.length() == 0)
+        {
+            useDefaultLayout(m_streams);
+            return;
+        }
+
+        m_streams.clear();
+
+        int textureOrdinal = 0;
+
+        for (int i = 0; i < required.length(); ++i)
+        {
+            MHWRender::MVertexBufferDescriptor descriptor;
+            if (!required.getDescriptor(i, descriptor))
+            {
+                continue;
+            }
+
+            Stream stream = Stream::Unknown;
+
+            switch (descriptor.semantic())
+            {
+            case MHWRender::MGeometry::kPosition: stream = Stream::Center; break;
+            case MHWRender::MGeometry::kNormal:   stream = Stream::CovA;   break;
+            case MHWRender::MGeometry::kTangent:  stream = Stream::CovB;   break;
+            case MHWRender::MGeometry::kColor:    stream = Stream::Color;  break;
+            case MHWRender::MGeometry::kTexture:
+            {
+                // TEXCOORDn picks the channel; without a number, fall back to
+                // the order the shader declares them in.
+                int index = trailingIndex(descriptor.semanticName());
+                if (index < 0)
+                {
+                    index = textureOrdinal;
+                }
+                ++textureOrdinal;
+
+                static constexpr Stream kTextureStreams[] =
+                    { Stream::Corner, Stream::Sh1Basis0, Stream::Sh1Basis1, Stream::Sh1Basis2 };
+
+                if (index < static_cast<int>(std::size(kTextureStreams)))
+                {
+                    stream = kTextureStreams[index];
+                }
+                break;
+            }
+            default:
+                break;
+            }
+
+            if (stream == Stream::Unknown)
+            {
+                MGlobal::displayWarning(
+                    "GaussianSplat.ogsfx requires an unexpected vertex stream (semantic " +
+                    descriptor.semanticName() + "), it will be filled with zeros.");
+            }
+
+            m_streams.push_back({ stream, descriptor, nullptr });
+        }
+    }
+
 
     bool SplatBufferManager::uploadVertices(const std::vector<SplatVertex>& vertices)
     {
         releaseVertices();
 
-        const unsigned int vertexCount = vertices.size();
+        const unsigned int vertexCount = static_cast<unsigned int>(vertices.size());
 
-        if (vertexCount == 0)
+        if (vertexCount == 0 || m_streams.empty())
         {
             return false;
         }
 
-        const MHWRender::MVertexBufferDescriptor centerDesc(
-            "",
-            MHWRender::MGeometry::kPosition,
-            MHWRender::MGeometry::kFloat,
-            3
-        );
-
-        const MHWRender::MVertexBufferDescriptor covADesc(
-            "",
-            MHWRender::MGeometry::kNormal,
-            MHWRender::MGeometry::kFloat,
-            3
-        );
-
-        const MHWRender::MVertexBufferDescriptor covBDesc(
-            "",
-            MHWRender::MGeometry::kTangent,
-            MHWRender::MGeometry::kFloat,
-            3
-        );
-
-        const MHWRender::MVertexBufferDescriptor cornerDesc(
-            "",
-            MHWRender::MGeometry::kTexture,
-            MHWRender::MGeometry::kFloat,
-            2
-        );
-
-        const MHWRender::MVertexBufferDescriptor colorDesc(
-            "",
-            MHWRender::MGeometry::kColor,
-            MHWRender::MGeometry::kFloat,
-            4
-        );
-
-        m_centerBuffer = std::make_unique<MHWRender::MVertexBuffer>(centerDesc);
-        m_covABuffer = std::make_unique<MHWRender::MVertexBuffer>(covADesc);
-        m_covBBuffer = std::make_unique<MHWRender::MVertexBuffer>(covBDesc);
-        m_cornerBuffer = std::make_unique<MHWRender::MVertexBuffer>(cornerDesc);
-        m_colorBuffer =  std::make_unique<MHWRender::MVertexBuffer>(colorDesc);
-
-        float* centers =  static_cast<float*>(m_centerBuffer->acquire(vertexCount, true));
-        float* covA = static_cast<float*>(m_covABuffer->acquire(vertexCount, true));
-        float* covB =  static_cast<float*>(m_covBBuffer->acquire(vertexCount, true));
-        float* corners = static_cast<float*>(m_cornerBuffer->acquire(vertexCount, true));
-        float* colors = static_cast<float*>(m_colorBuffer->acquire(vertexCount, true));
-
-        if (!centers || !covA || !covB || !corners || !colors)
+        for (StreamBuffer& streamBuffer : m_streams)
         {
-            releaseVertices();
-            return false;
+            streamBuffer.buffer = std::make_unique<MHWRender::MVertexBuffer>(streamBuffer.descriptor);
+
+            const unsigned int dimension = static_cast<unsigned int>(std::max(0, streamBuffer.descriptor.dimension()));
+
+            float* destination = static_cast<float*>(streamBuffer.buffer->acquire(vertexCount, true));
+
+            if (!destination || dimension == 0)
+            {
+                releaseVertices();
+                return false;
+            }
+
+            for (unsigned int i = 0; i < vertexCount; ++i)
+            {
+                const SplatVertex& vertex = vertices[i];
+
+                const float* source = nullptr;
+                unsigned int sourceCount = 0;
+
+                switch (streamBuffer.stream)
+                {
+                case Stream::Center:    source = vertex.center;  sourceCount = 3; break;
+                case Stream::CovA:      source = vertex.covA;    sourceCount = 3; break;
+                case Stream::CovB:      source = vertex.covB;    sourceCount = 3; break;
+                case Stream::Corner:    source = vertex.corner;  sourceCount = 2; break;
+                case Stream::Color:     source = vertex.color;   sourceCount = 4; break;
+                case Stream::Sh1Basis0: source = vertex.sh1[0];  sourceCount = 3; break;
+                case Stream::Sh1Basis1: source = vertex.sh1[1];  sourceCount = 3; break;
+                case Stream::Sh1Basis2: source = vertex.sh1[2];  sourceCount = 3; break;
+                case Stream::Unknown:   break;
+                }
+
+                float* target = destination + static_cast<std::size_t>(i) * dimension;
+
+                for (unsigned int component = 0; component < dimension; ++component)
+                {
+                    target[component] = component < sourceCount ? source[component] : 0.0f;
+                }
+            }
+
+            streamBuffer.buffer->commit(destination);
         }
-
-        for (unsigned int i = 0; i < vertexCount; ++i)
-        {
-            const SplatVertex& vertex = vertices[i];
-
-            centers[i * 3 + 0] = vertex.center[0];
-            centers[i * 3 + 1] = vertex.center[1];
-            centers[i * 3 + 2] = vertex.center[2];
-
-            covA[i * 3 + 0] = vertex.covA[0];
-            covA[i * 3 + 1] = vertex.covA[1];
-            covA[i * 3 + 2] = vertex.covA[2];
-
-            covB[i * 3 + 0] = vertex.covB[0];
-            covB[i * 3 + 1] = vertex.covB[1];
-            covB[i * 3 + 2] = vertex.covB[2];
-
-            corners[i * 2 + 0] = vertex.corner[0];
-            corners[i * 2 + 1] = vertex.corner[1];
-
-            colors[i * 4 + 0] = vertex.color[0];
-            colors[i * 4 + 1] = vertex.color[1];
-            colors[i * 4 + 2] = vertex.color[2];
-            colors[i * 4 + 3] = vertex.color[3];
-        }
-
-        m_centerBuffer->commit(centers);
-        m_covABuffer->commit(covA);
-        m_covBBuffer->commit(covB);
-        m_cornerBuffer->commit(corners);
-        m_colorBuffer->commit(colors);
 
         m_vertexCount = vertexCount;
 
@@ -156,13 +225,13 @@ namespace GS
 
     bool SplatBufferManager::hasVertices() const
     {
-        return
-            m_centerBuffer &&
-            m_covABuffer &&
-            m_covBBuffer &&
-            m_cornerBuffer &&
-            m_colorBuffer &&
-            m_vertexCount > 0;
+        if (m_vertexCount == 0 || m_streams.empty())
+        {
+            return false;
+        }
+
+        return std::all_of(m_streams.begin(), m_streams.end(),
+            [](const StreamBuffer& streamBuffer) { return streamBuffer.buffer != nullptr; });
     }
 
 
@@ -186,11 +255,13 @@ namespace GS
             return false;
         }
 
-        buffers.addBuffer("centers", m_centerBuffer.get());
-        buffers.addBuffer("covA", m_covABuffer.get());
-        buffers.addBuffer("covB", m_covBBuffer.get());
-        buffers.addBuffer("corners", m_cornerBuffer.get());
-        buffers.addBuffer("colors", m_colorBuffer.get());
+        for (std::size_t i = 0; i < m_streams.size(); ++i)
+        {
+            MString name("splatStream");
+            name += static_cast<unsigned int>(i);
+
+            buffers.addBuffer(name, m_streams[i].buffer.get());
+        }
 
         return true;
     }
@@ -198,11 +269,10 @@ namespace GS
 
     void SplatBufferManager::releaseVertices()
     {
-        m_centerBuffer.reset();
-        m_covABuffer.reset();
-        m_covBBuffer.reset();
-        m_cornerBuffer.reset();
-        m_colorBuffer.reset();
+        for (StreamBuffer& streamBuffer : m_streams)
+        {
+            streamBuffer.buffer.reset();
+        }
 
         m_vertexCount = 0;
     }

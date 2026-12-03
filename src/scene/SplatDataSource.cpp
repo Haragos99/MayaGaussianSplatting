@@ -102,6 +102,9 @@ namespace GS
                 );
 
                 splat.color = MColor(fx, fy, 1.0f - fx, 0.45f);
+                splat.baseColor[0] = splat.color.r;
+                splat.baseColor[1] = splat.color.g;
+                splat.baseColor[2] = splat.color.b;
                 splat.scaleX = 0.08f;
                 splat.scaleY = 0.08f;
                 splat.scaleZ = 0.08f;

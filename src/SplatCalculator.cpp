@@ -128,9 +128,12 @@ void SplatCalculator::appendSplatQuad(
     vertex.covB[1] = covariance.yz;
     vertex.covB[2] = covariance.zz;
 
-    vertex.color[0] = splat.color.r;
-    vertex.color[1] = splat.color.g;
-    vertex.color[2] = splat.color.b;
+    // Unclamped: the shader adds the view dependent terms, then clamps.
+    vertex.color[0] = splat.baseColor[0];
+    vertex.color[1] = splat.baseColor[1];
+    vertex.color[2] = splat.baseColor[2];
+
+    std::copy(&splat.sh1[0][0], &splat.sh1[0][0] + GS::kSh1BasisCount * 3, &vertex.sh1[0][0]);
 
     vertex.color[3] =
         std::clamp(

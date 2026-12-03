@@ -40,10 +40,24 @@ namespace GS
     constexpr unsigned int kVerticesPerSplatQuad = 4;
     constexpr unsigned int kIndicesPerSplatQuad = 6;
 
+    // Degree 1 spherical harmonics: 3 basis functions, one RGB triple each.
+    constexpr unsigned int kSh1BasisCount = 3;
+
     struct GaussianSplat
     {
         MPoint center;      // Object-space center.
-        MColor color;       // RGBA color.
+        MColor color;       // RGBA color, clamped to 0..1 (view independent).
+
+        // View independent color before clamping (0.5 + C0 * f_dc). The view
+        // dependent terms are added to this and the sum is clamped afterwards,
+        // as in [KKLD23]. Equal to color for files without f_dc.
+        float baseColor[3] = { 1.0f, 1.0f, 1.0f };
+
+        // Degree 1 SH coefficients in PLY order, sh1[basis][channel]. Basis 0,
+        // 1, 2 pair with -y, z and -x of the object space view direction.
+        // All zero when the file has no f_rest data.
+        float sh1[kSh1BasisCount][3] = {};
+
         float scaleX;       // Billboard half-size X.
         float scaleY;       // Billboard half-size Y.
 		float scaleZ;       // Billboard half-size Z.
@@ -58,6 +72,7 @@ namespace GS
         float covA[3];      // Sigma xx, xy, xz.
         float covB[3];      // Sigma yy, yz, zz.
         float corner[2];    // (+-1, +-1), the only per-vertex value.
-        float color[4];
+        float color[4];     // Unclamped base RGB, opacity. The shader clamps.
+        float sh1[kSh1BasisCount][3];   // See GaussianSplat::sh1.
     };
 }

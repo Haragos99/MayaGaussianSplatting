@@ -5,6 +5,11 @@ uniform mat4 gWV : WorldView;
 // View -> clip.
 uniform mat4 gP : Projection;
 
+// 1 adds the degree 1 spherical harmonics (view dependent color), 0 shows
+// the view independent base color only. Set from the node's
+// viewDependentColor attribute.
+uniform float gViewDependent = 1.0;
+
 
 
 // Vertex shader input
@@ -17,7 +22,10 @@ attribute vs_input
     vec3 inCovA   : NORMAL;      // Sigma xx, xy, xz
     vec3 inCovB   : TANGENT;     // Sigma yy, yz, zz
     vec2 inCorner : TEXCOORD0;   // (+-1, +-1)
-    vec4 inColor  : COLOR0;
+    vec4 inColor  : COLOR0;      // Unclamped base RGB (0.5 + C0 * f_dc), opacity
+    vec3 inSh1A   : TEXCOORD1;   // Degree 1 SH, RGB of basis 0 (pairs with -y)
+    vec3 inSh1B   : TEXCOORD2;   // Degree 1 SH, RGB of basis 1 (pairs with  z)
+    vec3 inSh1C   : TEXCOORD3;   // Degree 1 SH, RGB of basis 2 (pairs with -x)
 };
 
 
@@ -113,7 +121,27 @@ GLSLShader VS
 
         gl_Position = gP * vec4(viewCenter, 1.0);
 
-        color = inColor;
+
+        // View dependent color, degree 1 spherical harmonics.    [KKLD23]
+        //
+        // The coefficients were fitted in the PLY's own frame, which is the
+        // node's object space, so the camera -> splat direction is taken
+        // back there. With viewSplat = W * center + t, the object space
+        // vector from the camera to the splat is inverse(W) * viewSplat.
+        // Orthographic views look along -Z for every splat.
+        vec3 viewSplat = (gWV * vec4(inCenter, 1.0)).xyz;
+        bool orthographic = abs(gP[3][3]) > 0.5;
+        vec3 viewDirection = orthographic ? vec3(0.0, 0.0, -1.0) : viewSplat;
+        vec3 objectDirection = inverse(viewRotation) * viewDirection;
+        float directionLength = length(objectDirection);
+        vec3 dir = directionLength > 1.0e-12 ? objectDirection / directionLength : vec3(0.0);
+
+        const float kShC1 = 0.4886025119029199;
+        vec3 viewDependent = kShC1 * (-dir.y * inSh1A + dir.z * inSh1B - dir.x * inSh1C);
+
+        color = vec4(
+            clamp(inColor.rgb + gViewDependent * viewDependent, 0.0, 1.0),
+            clamp(inColor.a, 0.0, 1.0));
         uv = inCorner;
     }
 }

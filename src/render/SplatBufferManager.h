@@ -20,6 +20,12 @@ namespace GS
         SplatBufferManager(const SplatBufferManager&) = delete;
         SplatBufferManager& operator=(const SplatBufferManager&) = delete;
 
+        // Takes the vertex streams the shader asks for (MShaderInstance::
+        // requiredVertexBuffers), so every buffer carries exactly the
+        // descriptor Maya binds against. An empty list selects the built-in
+        // layout that mirrors GaussianSplat.ogsfx. Drops the current vertices.
+        void setLayout(const MHWRender::MVertexBufferDescriptorList& required);
+
         // Uploads the camera independent splat streams. Only has to run when
         // the splat data or the splat size changes, never on camera movement.
         bool uploadVertices(const std::vector<SplatVertex>& vertices);
@@ -47,14 +53,32 @@ namespace GS
         void releaseAll();
 
     private:
-        // Each stream uses a distinct semantic so Maya can bind it to the
-        // matching GaussianSplat.ogsfx attribute. NORMAL and TANGENT are used
-        // as raw float3 channels, they do not carry a normal or a tangent.
-        std::unique_ptr<MHWRender::MVertexBuffer> m_centerBuffer;   // POSITION
-        std::unique_ptr<MHWRender::MVertexBuffer> m_covABuffer;     // NORMAL
-        std::unique_ptr<MHWRender::MVertexBuffer> m_covBBuffer;     // TANGENT
-        std::unique_ptr<MHWRender::MVertexBuffer> m_cornerBuffer;   // TEXCOORD0
-        std::unique_ptr<MHWRender::MVertexBuffer> m_colorBuffer;    // COLOR0
+        // Which SplatVertex field feeds a stream. NORMAL, TANGENT and
+        // TEXCOORD1-3 are used as raw float channels, they do not carry a
+        // normal, a tangent or texture coordinates.
+        enum class Stream
+        {
+            Center,     // POSITION
+            CovA,       // NORMAL
+            CovB,       // TANGENT
+            Corner,     // TEXCOORD0
+            Color,      // COLOR0
+            Sh1Basis0,  // TEXCOORD1
+            Sh1Basis1,  // TEXCOORD2
+            Sh1Basis2,  // TEXCOORD3
+            Unknown     // Not produced here, uploaded as zeros.
+        };
+
+        struct StreamBuffer
+        {
+            Stream stream;
+            MHWRender::MVertexBufferDescriptor descriptor;
+            std::unique_ptr<MHWRender::MVertexBuffer> buffer;
+        };
+
+        static void useDefaultLayout(std::vector<StreamBuffer>& streams);
+
+        std::vector<StreamBuffer> m_streams;
         std::unique_ptr<MHWRender::MIndexBuffer>  m_indexBuffer;
 
         unsigned int m_vertexCount;

@@ -48,6 +48,8 @@ public:
 
 	bool isSpaltInfoActive() const;
 
+    bool isViewDependentColorActive() const;
+
     MHWRender::DrawAPI supportedDrawAPIs() const override;
 
     bool requiresUpdate(
@@ -100,6 +102,9 @@ private:
 
     void releaseShader();
 
+    // Pushes the viewDependentColor attribute into the shader.
+    void applyShaderParameters();
+
     // Drops every cached GPU/CPU result so the next update rebuilds from scratch.
     void discardCachedGeometry();
 
@@ -134,6 +139,7 @@ private:
     unsigned int m_dataVersion;
 
 	float m_splatSize;
+    bool m_viewDependent;   // Last value pushed to the shader's gViewDependent.
     MHWRender::MShaderInstance* m_splatShader;
 
     MBoundingBox m_boundingBox;

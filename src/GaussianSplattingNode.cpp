@@ -12,6 +12,7 @@ MObject GaussianSplattingLocator::outputAttr;
 MObject GaussianSplattingLocator::aFileName;
 MObject GaussianSplattingLocator::aEnableBoundingBox;
 MObject GaussianSplattingLocator::aEnbelSplatinfo;
+MObject GaussianSplattingLocator::aViewDependentColor;
 
 GaussianSplattingLocator::GaussianSplattingLocator()
     : m_fileDirty(true)
@@ -64,6 +65,16 @@ MStatus GaussianSplattingLocator::initialize()
     nAttr.setKeyable(true);
     nAttr.setStorable(true);
     addAttribute(aEnbelSplatinfo);
+
+    // Degree 1 spherical harmonics: color changes with the viewing angle.
+    // Has no effect on files without f_rest data.
+    aViewDependentColor = nAttr.create(
+        "viewDependentColor", "vdc",
+        MFnNumericData::kBoolean, true
+    );
+    nAttr.setKeyable(true);
+    nAttr.setStorable(true);
+    addAttribute(aViewDependentColor);
 
     MFnTypedAttribute tAttr;
 
@@ -143,6 +154,11 @@ MStatus GaussianSplattingLocator::setDependentsDirty(const MPlug& plug, MPlugArr
 
         // Forces the sub-scene override to run update() and rebuild its buffers.
         MHWRender::MRenderer::setGeometryDrawDirty(thisMObject(), true);
+    }
+    else if (plug == aViewDependentColor)
+    {
+        // Only a shader parameter changes, the buffers stay valid.
+        MHWRender::MRenderer::setGeometryDrawDirty(thisMObject(), false);
     }
 
     return MPxLocatorNode::setDependentsDirty(plug, affectedPlugs);

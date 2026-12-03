@@ -253,6 +253,9 @@ namespace GS::Ply
             const float blue = clamp01(lerp(getRangeValue(chunkRecord, chunkProperties, "b", false, 0.0f), getRangeValue(chunkRecord, chunkProperties, "b", true, 1.0f), static_cast<float>((colorValue >> 8) & 0xFFu) / 255.0f));
             splat.opacity = static_cast<float>(colorValue & 0xFFu) / 255.0f;
             splat.color = MColor(red, green, blue, splat.opacity);
+            splat.baseColor[0] = red;
+            splat.baseColor[1] = green;
+            splat.baseColor[2] = blue;
 
             if (packedRotationIndex >= 0)
             {

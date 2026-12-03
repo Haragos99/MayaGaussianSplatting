@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <string>
 
 #include "PlyElementReader.h"
 #include "PlyHeaderParser.h"
@@ -33,27 +34,85 @@ namespace GS::Ply
             return index < record.size() ? record[index] : fallback;
         }
 
-        GaussianSplat makeSplat(const Record& record, const Element& vertexElement)
+        // Property indices of the vertex element, resolved once per file
+        // instead of once per splat. -1 marks a property the file lacks.
+        struct VertexLayout
         {
-            const std::vector<Property>& properties = vertexElement.properties;
-            const int positionXIndex = findPropertyIndex(properties, "x");
-            const int positionYIndex = findPropertyIndex(properties, "y");
-            const int positionZIndex = findPropertyIndex(properties, "z");
-            const int opacityIndex = findPropertyIndex(properties, "opacity");
-            const int scaleXIndex = findPropertyIndex(properties, "scale_0");
-            const int scaleYIndex = findPropertyIndex(properties, "scale_1");
-            const int scaleZIndex = findPropertyIndex(properties, "scale_2");
-            const int rotationWIndex = findPropertyIndex(properties, "rot_0");
-            const int rotationXIndex = findPropertyIndex(properties, "rot_1");
-            const int rotationYIndex = findPropertyIndex(properties, "rot_2");
-            const int rotationZIndex = findPropertyIndex(properties, "rot_3");
-            const int sphericalRedIndex = findPropertyIndex(properties, "f_dc_0");
-            const int sphericalGreenIndex = findPropertyIndex(properties, "f_dc_1");
-            const int sphericalBlueIndex = findPropertyIndex(properties, "f_dc_2");
-            const int redIndex = findPropertyIndex(properties, "red");
-            const int greenIndex = findPropertyIndex(properties, "green");
-            const int blueIndex = findPropertyIndex(properties, "blue");
-            const int alphaIndex = findPropertyIndex(properties, "alpha");
+            int positionXIndex, positionYIndex, positionZIndex;
+            int opacityIndex;
+            int scaleXIndex, scaleYIndex, scaleZIndex;
+            int rotationWIndex, rotationXIndex, rotationYIndex, rotationZIndex;
+            int sphericalRedIndex, sphericalGreenIndex, sphericalBlueIndex;
+            int redIndex, greenIndex, blueIndex, alphaIndex;
+
+            // f_rest_<channel * restPerChannel + basis>, [KKLD23] stores the
+            // rest coefficients channel major. Only degree 1 is kept: for
+            // degree 2 or 3 files these are the first 3 of each channel.
+            int sh1Index[kSh1BasisCount][3];
+            bool hasSh1;
+
+            explicit VertexLayout(const std::vector<Property>& properties)
+            {
+                positionXIndex = findPropertyIndex(properties, "x");
+                positionYIndex = findPropertyIndex(properties, "y");
+                positionZIndex = findPropertyIndex(properties, "z");
+                opacityIndex = findPropertyIndex(properties, "opacity");
+                scaleXIndex = findPropertyIndex(properties, "scale_0");
+                scaleYIndex = findPropertyIndex(properties, "scale_1");
+                scaleZIndex = findPropertyIndex(properties, "scale_2");
+                rotationWIndex = findPropertyIndex(properties, "rot_0");
+                rotationXIndex = findPropertyIndex(properties, "rot_1");
+                rotationYIndex = findPropertyIndex(properties, "rot_2");
+                rotationZIndex = findPropertyIndex(properties, "rot_3");
+                sphericalRedIndex = findPropertyIndex(properties, "f_dc_0");
+                sphericalGreenIndex = findPropertyIndex(properties, "f_dc_1");
+                sphericalBlueIndex = findPropertyIndex(properties, "f_dc_2");
+                redIndex = findPropertyIndex(properties, "red");
+                greenIndex = findPropertyIndex(properties, "green");
+                blueIndex = findPropertyIndex(properties, "blue");
+                alphaIndex = findPropertyIndex(properties, "alpha");
+
+                int restCount = 0;
+                while (findPropertyIndex(properties, "f_rest_" + std::to_string(restCount)) >= 0)
+                {
+                    ++restCount;
+                }
+
+                const int restPerChannel = restCount / 3;
+                hasSh1 = restPerChannel >= static_cast<int>(kSh1BasisCount);
+
+                for (unsigned int basis = 0; basis < kSh1BasisCount; ++basis)
+                {
+                    for (int channel = 0; channel < 3; ++channel)
+                    {
+                        sh1Index[basis][channel] = hasSh1
+                            ? findPropertyIndex(properties, "f_rest_" + std::to_string(channel * restPerChannel + basis))
+                            : -1;
+                    }
+                }
+            }
+        };
+
+        GaussianSplat makeSplat(const Record& record, const VertexLayout& layout)
+        {
+            const int positionXIndex = layout.positionXIndex;
+            const int positionYIndex = layout.positionYIndex;
+            const int positionZIndex = layout.positionZIndex;
+            const int opacityIndex = layout.opacityIndex;
+            const int scaleXIndex = layout.scaleXIndex;
+            const int scaleYIndex = layout.scaleYIndex;
+            const int scaleZIndex = layout.scaleZIndex;
+            const int rotationWIndex = layout.rotationWIndex;
+            const int rotationXIndex = layout.rotationXIndex;
+            const int rotationYIndex = layout.rotationYIndex;
+            const int rotationZIndex = layout.rotationZIndex;
+            const int sphericalRedIndex = layout.sphericalRedIndex;
+            const int sphericalGreenIndex = layout.sphericalGreenIndex;
+            const int sphericalBlueIndex = layout.sphericalBlueIndex;
+            const int redIndex = layout.redIndex;
+            const int greenIndex = layout.greenIndex;
+            const int blueIndex = layout.blueIndex;
+            const int alphaIndex = layout.alphaIndex;
 
             GaussianSplat splat;
             splat.center = MPoint(
@@ -68,9 +127,21 @@ namespace GS::Ply
 
             if (sphericalRedIndex >= 0 && sphericalGreenIndex >= 0 && sphericalBlueIndex >= 0)
             {
-                red = clamp01(0.5f + kSphericalHarmonicsC0 * static_cast<float>(getProperty(record, sphericalRedIndex)));
-                green = clamp01(0.5f + kSphericalHarmonicsC0 * static_cast<float>(getProperty(record, sphericalGreenIndex)));
-                blue = clamp01(0.5f + kSphericalHarmonicsC0 * static_cast<float>(getProperty(record, sphericalBlueIndex)));
+                red = 0.5f + kSphericalHarmonicsC0 * static_cast<float>(getProperty(record, sphericalRedIndex));
+                green = 0.5f + kSphericalHarmonicsC0 * static_cast<float>(getProperty(record, sphericalGreenIndex));
+                blue = 0.5f + kSphericalHarmonicsC0 * static_cast<float>(getProperty(record, sphericalBlueIndex));
+
+                if (layout.hasSh1)
+                {
+                    for (unsigned int basis = 0; basis < kSh1BasisCount; ++basis)
+                    {
+                        for (int channel = 0; channel < 3; ++channel)
+                        {
+                            splat.sh1[basis][channel] =
+                                static_cast<float>(getProperty(record, layout.sh1Index[basis][channel]));
+                        }
+                    }
+                }
             }
             else if (redIndex >= 0 && greenIndex >= 0 && blueIndex >= 0)
             {
@@ -78,6 +149,14 @@ namespace GS::Ply
                 green = clamp01(static_cast<float>(getProperty(record, greenIndex)) / 255.0f);
                 blue = clamp01(static_cast<float>(getProperty(record, blueIndex)) / 255.0f);
             }
+
+            splat.baseColor[0] = red;
+            splat.baseColor[1] = green;
+            splat.baseColor[2] = blue;
+
+            red = clamp01(red);
+            green = clamp01(green);
+            blue = clamp01(blue);
 
             float opacity = 1.0f;
             if (opacityIndex >= 0) 
@@ -180,11 +259,13 @@ namespace GS::Ply
             return false;
         }
 
+        const VertexLayout layout(vertexElement->properties);
+
         outSplats.clear();
         outSplats.reserve(records.size());
         for (const Record& record : records)
         {
-            outSplats.push_back(makeSplat(record, *vertexElement));
+            outSplats.push_back(makeSplat(record, layout));
         }
 
         return true;

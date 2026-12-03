@@ -34,6 +34,7 @@ void GaussianSplattingSubSceneOverride::initialize(const MObject& obj)
     m_locator = nullptr;
     m_dataVersion = 0;
     m_splatSize = 1.0f;
+    m_viewDependent = true;
     m_splatShader = nullptr;
 
     MStatus status;
@@ -88,6 +89,12 @@ bool  GaussianSplattingSubSceneOverride::isSpaltInfoActive() const
     return plug.asBool();
 }
 
+bool GaussianSplattingSubSceneOverride::isViewDependentColorActive() const
+{
+    MPlug plug(m_nodeObj, GaussianSplattingLocator::aViewDependentColor);
+    return plug.asBool();
+}
+
 GaussianSplattingSubSceneOverride::~GaussianSplattingSubSceneOverride()
 {
     releaseShader();
@@ -113,6 +120,7 @@ bool GaussianSplattingSubSceneOverride::requiresUpdate(
     return
         container.count() == 0 ||
         m_splatSize != getSpaltSize()||
+        m_viewDependent != isViewDependentColorActive() ||
         m_dirty ||
         m_vertexBufferDirty ||
         m_indexBufferDirty ||
@@ -166,6 +174,8 @@ void GaussianSplattingSubSceneOverride::update(
         createShader();
         item->setShader(m_splatShader);
     }
+
+    applyShaderParameters();
 
     // Falls back to the CameraState defaults when no viewport camera is available.
     GS::CameraState camera;
@@ -383,7 +393,31 @@ void GaussianSplattingSubSceneOverride::createShader()
     }
     MGlobal::displayInfo("Gaussian splat OGSFX shader loaded.");
     printShaderBufferInfo();
-   
+
+    // Build the vertex streams from the shader's own descriptors, so every
+    // stream it declares (including the SH ones) is bound by semantic.
+    MHWRender::MVertexBufferDescriptorList requiredBuffers;
+    m_splatShader->requiredVertexBuffers(requiredBuffers);
+    m_buffers.setLayout(requiredBuffers);
+    m_vertexBufferDirty = true;
+}
+
+void GaussianSplattingSubSceneOverride::applyShaderParameters()
+{
+    m_viewDependent = isViewDependentColorActive();
+
+    if (!m_splatShader)
+    {
+        return;
+    }
+
+    static bool warned = false;
+
+    if (!m_splatShader->setParameter("gViewDependent", m_viewDependent ? 1.0f : 0.0f) && !warned)
+    {
+        warned = true;
+        MGlobal::displayWarning("GaussianSplat.ogsfx has no gViewDependent parameter.");
+    }
 }
 
 
