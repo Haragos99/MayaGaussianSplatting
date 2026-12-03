@@ -88,6 +88,7 @@ add_library(MayaGaussianSplatting SHARED
  "src/GaussianSplattingDrawerOverrider.cpp"
  "src/Data.h" "src/GaussianSplatPlyLoader.h" "src/GaussianSplatPlyLoader.cpp"
  "src/render/SplatBufferManager.h" "src/render/SplatBufferManager.cpp"
+ "src/render/SplatPointBuffers.h" "src/render/SplatPointBuffers.cpp"
  "src/render/SplatDepthSorter.h" "src/render/SplatDepthSorter.cpp"
  "src/render/ViewportCamera.h" "src/render/ViewportCamera.cpp"
  "src/scene/SplatDataSource.h" "src/scene/SplatDataSource.cpp"

@@ -11,6 +11,7 @@
 #include "ProjectPaths.h"
 
 const MString GaussianSplattingSubSceneOverride::kRenderItemName("gaussianSplatRenderItem");
+const MString GaussianSplattingSubSceneOverride::kPointItemName("gaussianSplatPointItem");
 
 GaussianSplattingSubSceneOverride::GaussianSplattingSubSceneOverride(const MObject& obj)
     : MPxSubSceneOverride(obj)
@@ -35,6 +36,11 @@ void GaussianSplattingSubSceneOverride::initialize(const MObject& obj)
     m_dataVersion = 0;
     m_splatSize = 1.0f;
     m_viewDependent = true;
+    m_wireframeAsPoints = true;
+    m_pointSize = 2.0f;
+    m_selected = false;
+    m_pointShader = nullptr;
+    m_pointSelectedShader = nullptr;
     m_splatShader = nullptr;
 
     MStatus status;
@@ -61,6 +67,7 @@ const std::vector<GS::GaussianSplat>& GaussianSplattingSubSceneOverride::splats(
 void GaussianSplattingSubSceneOverride::discardCachedGeometry()
 {
     m_buffers.releaseAll();
+    m_points.release();
     m_camera.invalidate();
     m_sorter.clear();
     m_boundingBox.clear();
@@ -95,11 +102,37 @@ bool GaussianSplattingSubSceneOverride::isViewDependentColorActive() const
     return plug.asBool();
 }
 
+bool GaussianSplattingSubSceneOverride::isWireframeAsPointsActive() const
+{
+    MPlug plug(m_nodeObj, GaussianSplattingLocator::aWireframeAsPoints);
+    return plug.asBool();
+}
+
+float GaussianSplattingSubSceneOverride::getPointSize() const
+{
+    MPlug plug(m_nodeObj, GaussianSplattingLocator::aPointSize);
+    return std::max(1.0f, plug.asFloat());
+}
+
+bool GaussianSplattingSubSceneOverride::isSelected() const
+{
+    if (!m_dagPath.isValid())
+    {
+        return false;
+    }
+
+    const MHWRender::DisplayStatus status = MHWRender::MGeometryUtilities::displayStatus(m_dagPath);
+
+    return status == MHWRender::kActive || status == MHWRender::kLead;
+}
+
 GaussianSplattingSubSceneOverride::~GaussianSplattingSubSceneOverride()
 {
     releaseShader();
+    releasePointShaders();
 
     m_buffers.releaseAll();
+    m_points.release();
 }
 
 MHWRender::DrawAPI GaussianSplattingSubSceneOverride::supportedDrawAPIs() const
@@ -121,6 +154,9 @@ bool GaussianSplattingSubSceneOverride::requiresUpdate(
         container.count() == 0 ||
         m_splatSize != getSpaltSize()||
         m_viewDependent != isViewDependentColorActive() ||
+        m_wireframeAsPoints != isWireframeAsPointsActive() ||
+        m_pointSize != getPointSize() ||
+        m_selected != isSelected() ||
         m_dirty ||
         m_vertexBufferDirty ||
         m_indexBufferDirty ||
@@ -203,6 +239,15 @@ void GaussianSplattingSubSceneOverride::update(
     bindGeometry(*item);
 
     item->enable(m_buffers.isRenderable());
+
+    // With wireframeAsPoints the splats skip wireframe display, where the
+    // point item takes over.
+    m_wireframeAsPoints = isWireframeAsPointsActive();
+    item->setDrawMode(m_wireframeAsPoints
+        ? static_cast<MGeometry::DrawMode>(MGeometry::kShaded | MGeometry::kTextured | MGeometry::kBoundingBox)
+        : MGeometry::kAll);
+
+    updatePointItem(container);
 
     m_dirty = false;
     m_vertexBufferDirty = false;
@@ -570,6 +615,8 @@ void GaussianSplattingSubSceneOverride::buildVertexBuffers()
     m_sorter.clear();
     m_sorter.reserve(splatList.size());
 
+    m_points.begin(splatList.size());
+
     for (const GS::GaussianSplat& splat : splatList)
     {
         // Culled splats produce no quad, so they cost no sorting work either.
@@ -581,10 +628,111 @@ void GaussianSplattingSubSceneOverride::buildVertexBuffers()
         )
         {
             m_sorter.addCenter(splat.center);
+            m_points.add(splat);
         }
     }
 
     m_buffers.uploadVertices(vertices);
+    m_points.upload();
 
     m_vertexBufferDirty = false;
+}
+
+
+void GaussianSplattingSubSceneOverride::createPointShaders()
+{
+    releasePointShaders();
+
+    MRenderer* renderer = MRenderer::theRenderer();
+    const MShaderManager* shaderManager = renderer ? renderer->getShaderManager() : nullptr;
+    if (!shaderManager)
+    {
+        return;
+    }
+
+    m_pointShader = shaderManager->getStockShader(MShaderManager::k3dCPVFatPointShader);
+    m_pointSelectedShader = shaderManager->getStockShader(MShaderManager::k3dFatPointShader);
+
+    if (!m_pointShader)
+    {
+        MGlobal::displayWarning("Gaussian splat: the stock point shader is unavailable, wireframe points are disabled.");
+    }
+}
+
+void GaussianSplattingSubSceneOverride::releasePointShaders()
+{
+    MRenderer* renderer = MRenderer::theRenderer();
+    const MShaderManager* shaderManager = renderer ? renderer->getShaderManager() : nullptr;
+
+    for (MShaderInstance** shader : { &m_pointShader, &m_pointSelectedShader })
+    {
+        if (*shader && shaderManager)
+        {
+            shaderManager->releaseShader(*shader);
+        }
+        *shader = nullptr;
+    }
+}
+
+void GaussianSplattingSubSceneOverride::updatePointItem(MHWRender::MSubSceneContainer& container)
+{
+    MRenderItem* points = container.find(kPointItemName);
+
+    if (!points)
+    {
+        points = MRenderItem::Create(
+            kPointItemName,
+            MRenderItem::DecorationItem,
+            MGeometry::kPoints
+        );
+
+        if (!points)
+        {
+            return;
+        }
+
+        points->setDrawMode(MGeometry::kWireframe);
+        points->castsShadows(false);
+        points->receivesShadows(false);
+
+        container.add(points);
+    }
+
+    if (!m_pointShader)
+    {
+        createPointShaders();
+    }
+
+    m_pointSize = getPointSize();
+    m_selected = isSelected();
+
+    // Selected: one solid selection color, like selected particles.
+    MShaderInstance* shader =
+        (m_selected && m_pointSelectedShader) ? m_pointSelectedShader : m_pointShader;
+
+    if (!shader || !m_points.isRenderable())
+    {
+        points->enable(false);
+        return;
+    }
+
+    const float pointSize[2] = { m_pointSize, m_pointSize };
+    shader->setParameter("pointSize", pointSize);
+
+    if (shader == m_pointSelectedShader)
+    {
+        const MColor color = MHWRender::MGeometryUtilities::wireframeColor(m_dagPath);
+        const float solidColor[4] = { color.r, color.g, color.b, 1.0f };
+        shader->setParameter("solidColor", solidColor);
+    }
+
+    points->setShader(shader);
+
+    MHWRender::MVertexBufferArray buffers;
+    if (m_points.fillVertexBufferArray(buffers))
+    {
+        setGeometryForRenderItem(*points, buffers, *m_points.indexBuffer(), &m_boundingBox);
+    }
+
+    points->enable(m_wireframeAsPoints);
 }

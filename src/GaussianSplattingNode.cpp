@@ -13,6 +13,8 @@ MObject GaussianSplattingLocator::aFileName;
 MObject GaussianSplattingLocator::aEnableBoundingBox;
 MObject GaussianSplattingLocator::aEnbelSplatinfo;
 MObject GaussianSplattingLocator::aViewDependentColor;
+MObject GaussianSplattingLocator::aWireframeAsPoints;
+MObject GaussianSplattingLocator::aPointSize;
 
 GaussianSplattingLocator::GaussianSplattingLocator()
     : m_fileDirty(true)
@@ -75,6 +77,27 @@ MStatus GaussianSplattingLocator::initialize()
     nAttr.setKeyable(true);
     nAttr.setStorable(true);
     addAttribute(aViewDependentColor);
+
+    // In wireframe display (4), draw a point per splat, like particles,
+    // instead of the splats themselves.
+    aWireframeAsPoints = nAttr.create(
+        "wireframeAsPoints", "wap",
+        MFnNumericData::kBoolean, true
+    );
+    nAttr.setKeyable(true);
+    nAttr.setStorable(true);
+    addAttribute(aWireframeAsPoints);
+
+    // Screen size of those points in pixels, as particles' pointSize.
+    aPointSize = nAttr.create(
+        "pointSize", "psz",
+        MFnNumericData::kFloat, 2.0
+    );
+    nAttr.setMin(1.0);
+    nAttr.setSoftMax(10.0);
+    nAttr.setKeyable(true);
+    nAttr.setStorable(true);
+    addAttribute(aPointSize);
 
     MFnTypedAttribute tAttr;
 
@@ -155,9 +178,11 @@ MStatus GaussianSplattingLocator::setDependentsDirty(const MPlug& plug, MPlugArr
         // Forces the sub-scene override to run update() and rebuild its buffers.
         MHWRender::MRenderer::setGeometryDrawDirty(thisMObject(), true);
     }
-    else if (plug == aViewDependentColor)
+    else if (plug == aViewDependentColor ||
+             plug == aWireframeAsPoints ||
+             plug == aPointSize)
     {
-        // Only a shader parameter changes, the buffers stay valid.
+        // Only shader parameters or draw modes change, the buffers stay valid.
         MHWRender::MRenderer::setGeometryDrawDirty(thisMObject(), false);
     }
 

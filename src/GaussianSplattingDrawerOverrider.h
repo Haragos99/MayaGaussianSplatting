@@ -15,10 +15,12 @@
 #include <maya/MFnCamera.h>
 #include <maya/M3dView.h>
 #include <maya/MDagPath.h>
+#include <maya/MHWGeometryUtilities.h>
 #include "Data.h"
 #include <chrono>
 #include "GaussianSplattingNode.h"
 #include "render/SplatBufferManager.h"
+#include "render/SplatPointBuffers.h"
 #include "render/SplatDepthSorter.h"
 #include "render/ViewportCamera.h"
 
@@ -49,6 +51,10 @@ public:
 	bool isSpaltInfoActive() const;
 
     bool isViewDependentColorActive() const;
+
+    bool isWireframeAsPointsActive() const;
+
+    float getPointSize() const;
 
     MHWRender::DrawAPI supportedDrawAPIs() const override;
 
@@ -105,6 +111,18 @@ private:
     // Pushes the viewDependentColor attribute into the shader.
     void applyShaderParameters();
 
+    // Stock fat point shaders of the wireframe point item.
+    void createPointShaders();
+
+    void releasePointShaders();
+
+    // Creates, shows or hides the wireframe point item and picks its shader
+    // from the selection state, as Maya does for particles.
+    void updatePointItem(MHWRender::MSubSceneContainer& container);
+
+    // True when the node is selected, so its points use the selection color.
+    bool isSelected() const;
+
     // Drops every cached GPU/CPU result so the next update rebuilds from scratch.
     void discardCachedGeometry();
 
@@ -121,6 +139,7 @@ private:
     void bindGeometry(MHWRender::MRenderItem& item);
 
     static const MString kRenderItemName;
+    static const MString kPointItemName;
     MObject m_nodeObj;
     MDagPath m_dagPath;
 
@@ -140,11 +159,17 @@ private:
 
 	float m_splatSize;
     bool m_viewDependent;   // Last value pushed to the shader's gViewDependent.
+    bool m_wireframeAsPoints;   // Last applied wireframeAsPoints.
+    float m_pointSize;          // Last applied pointSize.
+    bool m_selected;            // Selection state the point shader was picked for.
+    MHWRender::MShaderInstance* m_pointShader;          // Color per point.
+    MHWRender::MShaderInstance* m_pointSelectedShader;  // Selection color.
     MHWRender::MShaderInstance* m_splatShader;
 
     MBoundingBox m_boundingBox;
 
     GS::SplatBufferManager m_buffers;
+    GS::SplatPointBuffers m_points;
     GS::ViewportCamera m_camera;
     GS::SplatDepthSorter m_sorter;
 

@@ -25,6 +25,8 @@ public:
 	static MObject aEnableBoundingBox;
     static MObject aEnbelSplatinfo;
     static MObject aViewDependentColor;
+    static MObject aWireframeAsPoints;
+    static MObject aPointSize;
     bool isBounded() const override { return true; }
 
     // Reloads the file when the path attribute changed. Returns the data version.
