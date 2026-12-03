@@ -1,0 +1,78 @@
+// Attribute Editor template of the GaussianSplattingLocator node.
+//
+// CMake compiles this file into the plug-in, which runs it when it loads,
+// so it needs no MAYA_SCRIPT_PATH setup.
+
+global proc AEgaussianSplatBrowse(string $fileNameAttr)
+{
+    string $filter = "Gaussian Splat PLY (*.ply);;All Files (*.*)";
+    string $current = `getAttr $fileNameAttr`;
+    string $startDir = (size($current) > 0) ? dirname($current) : "";
+
+    string $result[];
+    if (size($startDir) > 0 && `filetest -d $startDir`)
+    {
+        $result = `fileDialog2 -fileMode 1 -caption "Load Gaussian Splat"
+            -fileFilter $filter -startingDirectory $startDir`;
+    }
+    else
+    {
+        $result = `fileDialog2 -fileMode 1 -caption "Load Gaussian Splat"
+            -fileFilter $filter`;
+    }
+
+    if (size($result) > 0)
+    {
+        setAttr -type "string" $fileNameAttr $result[0];
+    }
+}
+
+global proc AEgaussianSplatFileNameNew(string $fileNameAttr)
+{
+    setUITemplate -pushTemplate attributeEditorTemplate;
+
+    rowLayout -numberOfColumns 3;
+        text -label "File Name";
+        textField gaussianSplatFileNameField;
+        symbolButton -image "navButtonBrowse.png" gaussianSplatFileNameBrowse;
+    setParent ..;
+
+    setUITemplate -popTemplate;
+
+    AEgaussianSplatFileNameReplace($fileNameAttr);
+}
+
+global proc AEgaussianSplatFileNameReplace(string $fileNameAttr)
+{
+    connectControl -fileName gaussianSplatFileNameField $fileNameAttr;
+    button -edit -command ("AEgaussianSplatBrowse \"" + $fileNameAttr + "\"") gaussianSplatFileNameBrowse;
+}
+
+global proc AEGaussianSplattingLocatorTemplate(string $nodeName)
+{
+    editorTemplate -beginScrollLayout;
+
+        editorTemplate -beginLayout "Gaussian Splat" -collapse 0;
+            editorTemplate -callCustom "AEgaussianSplatFileNameNew" "AEgaussianSplatFileNameReplace" "fileName";
+            editorTemplate -addControl "splatSize";
+            editorTemplate -addControl "viewDependentColor";
+        editorTemplate -endLayout;
+
+        editorTemplate -beginLayout "Viewport Display" -collapse 0;
+            editorTemplate -addControl "wireframeAsPoints";
+            editorTemplate -addControl "pointSize";
+            editorTemplate -addControl "enableBoundingBox";
+            editorTemplate -addControl "enableInfo";
+        editorTemplate -endLayout;
+
+        editorTemplate -beginLayout "Locator Attributes" -collapse 1;
+            AElocatorCommon $nodeName;
+        editorTemplate -endLayout;
+
+        AElocatorInclude $nodeName;
+
+        editorTemplate -suppress "output";
+
+    editorTemplate -addExtraControls;
+    editorTemplate -endScrollLayout;
+}

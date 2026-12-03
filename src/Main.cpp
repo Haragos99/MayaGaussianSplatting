@@ -1,10 +1,12 @@
 #include <maya/MFnPlugin.h>
 #include <maya/MDrawRegistry.h>
 #include <maya/MDGMessage.h>
+#include <maya/MGlobal.h>
 #include "GaussianSplattingNode.h"
 #include "GaussianSplattingDrawerOverrider.h"
 #include "Data.h"
 #include "meshconverter/SplatToMeshCommand.h"
+#include "AETemplate.h"
 
 
 namespace
@@ -33,6 +35,19 @@ MStatus initializePlugin(MObject obj)
     g_nameNewNodeCallback = MDGMessage::addNodeAddedCallback(
         GaussianSplattingLocator::nameNewNode, "GaussianSplattingLocator", nullptr, &status);
     status.perror("addNodeAddedCallback");
+
+    // Attribute Editor template (file browser filtered to .ply). Rebuild any
+    // template the Attribute Editor cached before this load.
+    status = MGlobal::executeCommand(MString(kGaussianSplatAETemplate), false, false);
+    if (!status)
+    {
+        status.perror("Attribute Editor template");
+    }
+
+    if (MGlobal::mayaState() == MGlobal::kInteractive)
+    {
+        MGlobal::executeCommandOnIdle("refreshEditorTemplates");
+    }
 
     status = MHWRender::MDrawRegistry::registerSubSceneOverrideCreator(
         "drawdb/subscene/GaussianSplattingLocator",

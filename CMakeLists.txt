@@ -26,6 +26,17 @@ configure_file(
     @ONLY
 )
 
+# Attribute Editor template: compiled into the plug-in, which sources it on
+# load. Editing the .mel file re-runs this step.
+set(GS_AE_TEMPLATE_MEL "${CMAKE_SOURCE_DIR}/src/scripts/AEGaussianSplattingLocatorTemplate.mel")
+file(READ "${GS_AE_TEMPLATE_MEL}" GS_AE_TEMPLATE_SOURCE)
+configure_file(
+    "${CMAKE_SOURCE_DIR}/cmake/AETemplate.h.in"
+    "${CMAKE_CURRENT_BINARY_DIR}/generated/AETemplate.h"
+    @ONLY
+)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${GS_AE_TEMPLATE_MEL}")
+
 configure_file(
     "${CMAKE_SOURCE_DIR}/src/scripts/load.py"
     "${CMAKE_CURRENT_BINARY_DIR}/scripts/load.py"
