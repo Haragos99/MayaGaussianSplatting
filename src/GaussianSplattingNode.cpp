@@ -135,6 +135,24 @@ MStatus GaussianSplattingLocator::initialize()
     return MS::kSuccess;
 }
 
+MBoundingBox GaussianSplattingLocator::boundingBox() const
+{
+    // Maya can ask for the bounds before the viewport has drawn the node
+    // (framing a freshly loaded file), so load the file here if needed.
+    const_cast<GaussianSplattingLocator*>(this)->syncSplatData();
+
+    const MBoundingBox& bounds = m_data.bounds();
+
+    if (bounds.width() <= 0.0 && bounds.height() <= 0.0 && bounds.depth() <= 0.0)
+    {
+        // Nothing loaded: a small box at the origin keeps the node frameable.
+        return MBoundingBox(MPoint(-0.5, -0.5, -0.5), MPoint(0.5, 0.5, 0.5));
+    }
+
+    return bounds;
+}
+
+
 unsigned int GaussianSplattingLocator::syncSplatData()
 {
     if (m_fileDirty)
@@ -180,7 +198,9 @@ MStatus GaussianSplattingLocator::setDependentsDirty(const MPlug& plug, MPlugArr
     }
     else if (plug == aViewDependentColor ||
              plug == aWireframeAsPoints ||
-             plug == aPointSize)
+             plug == aPointSize ||
+             plug == aEnableBoundingBox ||
+             plug == aEnbelSplatinfo)
     {
         // Only shader parameters or draw modes change, the buffers stay valid.
         MHWRender::MRenderer::setGeometryDrawDirty(thisMObject(), false);

@@ -29,6 +29,10 @@ public:
     static MObject aPointSize;
     bool isBounded() const override { return true; }
 
+    // Bounds of the loaded splats, so Frame Selected (F), viewFit and
+    // culling see the real extent instead of an infinite box.
+    MBoundingBox boundingBox() const override;
+
     // Reloads the file when the path attribute changed. Returns the data version.
     unsigned int syncSplatData();
 

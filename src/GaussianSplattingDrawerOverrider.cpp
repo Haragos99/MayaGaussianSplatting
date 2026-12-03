@@ -7,6 +7,7 @@
 #include <unordered_map>
 #include "GaussianSplatPlyLoader.h"
 #include <maya/MQuaternion.h>
+#include <maya/MPointArray.h>
 #include "SplatCalculator.h"
 #include "ProjectPaths.h"
 
@@ -39,6 +40,8 @@ void GaussianSplattingSubSceneOverride::initialize(const MObject& obj)
     m_wireframeAsPoints = true;
     m_pointSize = 2.0f;
     m_selected = false;
+    m_drawnBoundingBox = false;
+    m_drawnInfo = false;
     m_pointShader = nullptr;
     m_pointSelectedShader = nullptr;
     m_splatShader = nullptr;
@@ -272,51 +275,72 @@ bool GaussianSplattingSubSceneOverride::hasUIDrawables() const
 
 bool GaussianSplattingSubSceneOverride::areUIDrawablesDirty() const
 {
-    return m_uiDirty;
+    // Toggling the overlays changes no render item, so update() does not run
+    // for it: compare against what was last drawn instead.
+    return
+        m_uiDirty ||
+        m_drawnBoundingBox != isBoundingBoxActive() ||
+        m_drawnInfo != isSpaltInfoActive();
 }
 
 void GaussianSplattingSubSceneOverride::addUIDrawables(
     MHWRender::MUIDrawManager& drawManager,
     const MHWRender::MFrameContext& frameContext)
 {
+    m_drawnBoundingBox = isBoundingBoxActive();
+    m_drawnInfo = isSpaltInfoActive();
+
     drawManager.beginDrawable();
-    if (isSpaltInfoActive())
+
+    const bool hasBounds = m_boundingBox.width() > 0.0 || m_boundingBox.height() > 0.0 || m_boundingBox.depth() > 0.0;
+
+    if (m_drawnInfo)
     {
         drawManager.setColor(MColor(1.0f, 0.8f, 0.1f, 1.0f));
 
-        MString splatSizeLabel;
-        splatSizeLabel += "Gaussian splats: ";
-        splatSizeLabel += static_cast<int>(splats().size());
+        MString label;
+        label += "Gaussian splats: ";
+        label += static_cast<int>(splats().size());
+        label += "   FPS: ";
+        label += static_cast<int>(m_fps);
 
-        drawManager.text(
-            MPoint(0.0, 1.5, 0.0),
-            splatSizeLabel,
-            MHWRender::MUIDrawManager::kCenter
-        );
+        // Just above the splats, so it stays in view whatever the scene's scale.
+        const MPoint anchor = hasBounds
+            ? MPoint(m_boundingBox.center().x, m_boundingBox.max().y, m_boundingBox.center().z)
+            : MPoint(0.0, 0.0, 0.0);
 
-        MString fpsLabel;
-        fpsLabel += "FPS: ";
-        fpsLabel += static_cast<int>(m_fps);
-        
-        drawManager.text(
-            MPoint(0.0, 2.5, 0.0),
-            fpsLabel,
-            MHWRender::MUIDrawManager::kLeft
-        );
-        
+        drawManager.text(anchor, label, MHWRender::MUIDrawManager::kCenter);
     }
 
-    if (isBoundingBoxActive())
+    if (m_drawnBoundingBox && hasBounds)
     {
         drawManager.setColor(MColor(0.2f, 0.8f, 1.0f, 1.0f));
-        drawManager.box(
-            m_boundingBox.center(),
-            MVector(1.0, 0.0, 0.0),
-            MVector(0.0, 1.0, 0.0),
-            m_boundingBox.width(),
-            m_boundingBox.height(),
-            m_boundingBox.depth()
-        );
+
+        // The 12 edges of the box, as segment pairs.
+        const MPoint lo = m_boundingBox.min();
+        const MPoint hi = m_boundingBox.max();
+        const MPoint corners[8] =
+        {
+            MPoint(lo.x, lo.y, lo.z), MPoint(hi.x, lo.y, lo.z),
+            MPoint(hi.x, hi.y, lo.z), MPoint(lo.x, hi.y, lo.z),
+            MPoint(lo.x, lo.y, hi.z), MPoint(hi.x, lo.y, hi.z),
+            MPoint(hi.x, hi.y, hi.z), MPoint(lo.x, hi.y, hi.z)
+        };
+        static constexpr int kEdges[12][2] =
+        {
+            { 0, 1 }, { 1, 2 }, { 2, 3 }, { 3, 0 },
+            { 4, 5 }, { 5, 6 }, { 6, 7 }, { 7, 4 },
+            { 0, 4 }, { 1, 5 }, { 2, 6 }, { 3, 7 }
+        };
+
+        MPointArray segments;
+        for (const auto& edge : kEdges)
+        {
+            segments.append(corners[edge[0]]);
+            segments.append(corners[edge[1]]);
+        }
+
+        drawManager.lineList(segments, false);
     }
 
     drawManager.endDrawable();

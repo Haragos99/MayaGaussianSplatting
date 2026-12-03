@@ -162,6 +162,8 @@ private:
     bool m_wireframeAsPoints;   // Last applied wireframeAsPoints.
     float m_pointSize;          // Last applied pointSize.
     bool m_selected;            // Selection state the point shader was picked for.
+    bool m_drawnBoundingBox;    // enableBoundingBox as last drawn by addUIDrawables.
+    bool m_drawnInfo;           // enableInfo as last drawn by addUIDrawables.
     MHWRender::MShaderInstance* m_pointShader;          // Color per point.
     MHWRender::MShaderInstance* m_pointSelectedShader;  // Selection color.
     MHWRender::MShaderInstance* m_splatShader;
