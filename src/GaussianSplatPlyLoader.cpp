@@ -1,6 +1,7 @@
 #include "GaussianSplatPlyLoader.h"
 
 #include <fstream>
+#include <memory>
 #include <vector>
 
 #include "ply/PlyHeaderParser.h"

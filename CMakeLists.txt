@@ -10,7 +10,15 @@ set(GS_PROJECT_DIR "${CMAKE_SOURCE_DIR}")
 set(GS_SOURCE_SHADER_DIR "${CMAKE_SOURCE_DIR}/src/shaders")
 set(GS_BUILD_SHADER_DIR "${CMAKE_CURRENT_BINARY_DIR}/shaders")
 set(GS_MODELS_DIR "${CMAKE_SOURCE_DIR}/models")
-set(GS_PLUGIN_PATH "${CMAKE_CURRENT_BINARY_DIR}/MayaGaussianSplatting.mll")
+# Maya plug-ins are .mll on Windows, .so on Linux and .bundle on macOS.
+if(WIN32)
+    set(GS_PLUGIN_SUFFIX ".mll")
+elseif(APPLE)
+    set(GS_PLUGIN_SUFFIX ".bundle")
+else()
+    set(GS_PLUGIN_SUFFIX ".so")
+endif()
+set(GS_PLUGIN_PATH "${CMAKE_CURRENT_BINARY_DIR}/MayaGaussianSplatting${GS_PLUGIN_SUFFIX}")
 
 configure_file(
     "${CMAKE_SOURCE_DIR}/cmake/ProjectPaths.h.in"
@@ -30,6 +38,12 @@ set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreadedDLL")
 # -----------------------------------------------------------------------------
 # Find Maya SDK
 # -----------------------------------------------------------------------------
+
+if(NOT DEFINED MAYA_SDK_ROOT AND DEFINED ENV{REZ_MAYA_ROOT})
+    # Inside a rez environment (e.g. `rez-env maya-2025 -- cmake ...`) the
+    # Maya install, devkit included, lives under $REZ_MAYA_ROOT/maya.
+    set(MAYA_SDK_ROOT "$ENV{REZ_MAYA_ROOT}/maya" CACHE PATH "Path to Maya SDK")
+endif()
 
 if(NOT DEFINED MAYA_SDK_ROOT)
     if(WIN32)
@@ -109,23 +123,33 @@ add_custom_command(TARGET MayaGaussianSplatting POST_BUILD
 # Compiler definitions required by Maya
 
 target_compile_definitions(MayaGaussianSplatting PRIVATE
-    NT_PLUGIN
     REQUIRE_IOSTREAM
     _BOOL
 )
 
+if(WIN32)
+    target_compile_definitions(MayaGaussianSplatting PRIVATE NT_PLUGIN)
+elseif(APPLE)
+    target_compile_definitions(MayaGaussianSplatting PRIVATE OSMac_)
+else()
+    target_compile_definitions(MayaGaussianSplatting PRIVATE LINUX _GNU_SOURCE)
+endif()
+
 
 # Link libraries
-target_link_libraries(MayaGaussianSplatting PRIVATE
-    "${MAYA_SDK_ROOT}/lib/Foundation.lib"
-    "${MAYA_SDK_ROOT}/lib/OpenMaya.lib"
-    "${MAYA_SDK_ROOT}/lib/OpenMayaAnim.lib"
-    "${MAYA_SDK_ROOT}/lib/OpenMayaUI.lib"
-    "${MAYA_SDK_ROOT}/lib/OpenMayaFX.lib"
-    "${MAYA_SDK_ROOT}/lib/OpenMayaRender.lib"
-    "${MAYA_SDK_ROOT}/lib/Image.lib"
-    opengl32.lib
-)
+set(GS_MAYA_LIBS Foundation OpenMaya OpenMayaAnim OpenMayaUI OpenMayaFX OpenMayaRender Image)
+
+if(WIN32)
+    list(TRANSFORM GS_MAYA_LIBS PREPEND "${MAYA_SDK_ROOT}/lib/")
+    list(TRANSFORM GS_MAYA_LIBS APPEND ".lib")
+    target_link_libraries(MayaGaussianSplatting PRIVATE ${GS_MAYA_LIBS} opengl32.lib)
+else()
+    # Maya provides these libraries at runtime, so no rpath is baked in.
+    list(TRANSFORM GS_MAYA_LIBS PREPEND "${MAYA_SDK_ROOT}/lib/lib")
+    list(TRANSFORM GS_MAYA_LIBS APPEND "${CMAKE_SHARED_LIBRARY_SUFFIX}")
+    target_link_libraries(MayaGaussianSplatting PRIVATE ${GS_MAYA_LIBS})
+    set_target_properties(MayaGaussianSplatting PROPERTIES SKIP_BUILD_RPATH ON)
+endif()
 
 # Export plugin entry points
 if(MSVC)
@@ -139,5 +163,5 @@ endif()
 # Maya plugin extension
 set_target_properties(MayaGaussianSplatting PROPERTIES
     PREFIX ""
-    SUFFIX ".mll"
+    SUFFIX "${GS_PLUGIN_SUFFIX}"
 )
