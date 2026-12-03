@@ -1,9 +1,13 @@
+#include <maya/MFnDagNode.h>
 #include <maya/MFnDependencyNode.h>
+#include <maya/MFileIO.h>
 #include <maya/MFnNumericAttribute.h>
 #include <maya/MFnTypedAttribute.h>
 #include <maya/MPlug.h>
 #include <maya/MViewport2Renderer.h>
 #include "GaussianSplattingNode.h"
+
+#include <string>
 
 MTypeId GaussianSplattingLocator::id(0x7802aaaa);
 MObject GaussianSplattingLocator::locatorMsgAttr;
@@ -31,11 +35,61 @@ MStatus GaussianSplattingLocator::connectionMade(const MPlug& plug, const MPlug&
     return MPxLocatorNode::connectionMade(plug, otherPlug, asSrc);
 }
 
+namespace
+{
+    // True for prefix followed by nothing but digits, e.g. "transform12".
+    bool isDefaultName(const MString& name, const char* prefix)
+    {
+        const std::string text = name.asChar();
+        const std::string start = prefix;
+
+        if (text.compare(0, start.size(), start) != 0)
+        {
+            return false;
+        }
+
+        return text.find_first_not_of("0123456789", start.size()) == std::string::npos;
+    }
+}
+
+void GaussianSplattingLocator::nameNewNode(MObject& node, void* /*clientData*/)
+{
+    // A scene being opened, imported or referenced names its own nodes, and
+    // its later commands refer to them by those names.
+    if (MFileIO::isReadingFile())
+    {
+        return;
+    }
+
+    MFnDagNode shape(node);
+
+    if (!isDefaultName(shape.name(), "GaussianSplattingLocator") || shape.parentCount() != 1)
+    {
+        return;
+    }
+
+    MFnDagNode transform(shape.parent(0));
+
+    if (!isDefaultName(transform.name(), "transform"))
+    {
+        return;
+    }
+
+    // "#" lets Maya pick the next free number.
+    const MString transformName = transform.setName("gaussianSplat#");
+
+    MString number = transformName.substring(
+        static_cast<int>(std::string("gaussianSplat").size()),
+        static_cast<int>(transformName.length()) - 1);
+
+    shape.setName("gaussianSplatShape" + number);
+}
+
 MStatus GaussianSplattingLocator::initialize()
 {
     MFnNumericAttribute  typedAttr;
 
-    aSplatSize = typedAttr.create("splatSize", "splatSize", MFnNumericData::kFloat);
+    aSplatSize = typedAttr.create("splatSize", "splatSize", MFnNumericData::kFloat, 1.0);
     typedAttr.setMin(0.1f);     // slider min
     typedAttr.setMax(2.0f);    // slider max
     typedAttr.setKeyable(true);

@@ -1,6 +1,7 @@
 #include "SplatToMeshCommand.h"
 
 #include <maya/MArgDatabase.h>
+#include <maya/MFnDagNode.h>
 #include <maya/MFnDependencyNode.h>
 #include <maya/MSelectionList.h>
 
@@ -69,11 +70,20 @@ namespace GS::Mesh
             settings.isoLevel = static_cast<float>(isoLevel);
         }
 
+        // Named after the transform the user sees (gaussianSplat1_mesh),
+        // the shape's name when it has no parent.
+        MString baseName = fnNode.name();
+        MFnDagNode fnDag(node);
+        if (fnDag.parentCount() > 0)
+        {
+            baseName = MFnDependencyNode(fnDag.parent(0)).name();
+        }
+
         const MObject mesh = SplatMeshConverter::convert(
             locator->splats(),
             locator->splatBounds(),
             settings,
-            fnNode.name() + "_mesh"
+            baseName + "_mesh"
         );
 
         return mesh.isNull() ? MS::kFailure : MS::kSuccess;

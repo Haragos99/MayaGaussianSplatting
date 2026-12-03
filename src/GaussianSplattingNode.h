@@ -16,6 +16,12 @@ public:
     static MObject locatorMsgAttr;
     static void* creator() { return new GaussianSplattingLocator(); }
     static MStatus initialize();
+
+    // MDGMessage node added callback: renames a node created with Maya's
+    // default names (transform1 / GaussianSplattingLocator1) to
+    // gaussianSplat1 / gaussianSplatShape1. Names given explicitly, and
+    // nodes read from a file, are left alone.
+    static void nameNewNode(MObject& node, void* clientData);
     MStatus connectionMade(const MPlug& plug, const MPlug& otherPlug, bool asSrc) override;
     MStatus compute(const MPlug& plug, MDataBlock& dataBlock);
     MStatus setDependentsDirty(const MPlug& plug, MPlugArray& affectedPlugs);

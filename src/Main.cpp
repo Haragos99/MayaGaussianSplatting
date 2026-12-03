@@ -1,11 +1,17 @@
 #include <maya/MFnPlugin.h>
 #include <maya/MDrawRegistry.h>
+#include <maya/MDGMessage.h>
 #include "GaussianSplattingNode.h"
 #include "GaussianSplattingDrawerOverrider.h"
 #include "Data.h"
 #include "meshconverter/SplatToMeshCommand.h"
 
 
+namespace
+{
+    // Gives new splat nodes gaussianSplat# / gaussianSplatShape# names.
+    MCallbackId g_nameNewNodeCallback = 0;
+}
 
 MStatus initializePlugin(MObject obj)
 {
@@ -23,6 +29,10 @@ MStatus initializePlugin(MObject obj)
     status.perror("registerNode"); // This will print an error if registration fails
 
     status.perror("REWGregisterNode"); // This will print an error if registration fails
+
+    g_nameNewNodeCallback = MDGMessage::addNodeAddedCallback(
+        GaussianSplattingLocator::nameNewNode, "GaussianSplattingLocator", nullptr, &status);
+    status.perror("addNodeAddedCallback");
 
     status = MHWRender::MDrawRegistry::registerSubSceneOverrideCreator(
         "drawdb/subscene/GaussianSplattingLocator",
@@ -42,6 +52,13 @@ MStatus initializePlugin(MObject obj)
 MStatus uninitializePlugin(MObject obj)
 {
 	MFnPlugin plugin(obj);
+
+    if (g_nameNewNodeCallback != 0)
+    {
+        MMessage::removeCallback(g_nameNewNodeCallback);
+        g_nameNewNodeCallback = 0;
+    }
+
     plugin.deregisterCommand(GS::Mesh::SplatToMeshCommand::kName);
     plugin.deregisterNode(GaussianSplattingLocator::id);
 
