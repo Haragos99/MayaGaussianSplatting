@@ -15,6 +15,8 @@
 | 04 | Performance | Sorting and covariance projection moved toward GPU-friendly work |
 | 05 | Mesh conversion | Gaussian density could be sampled and converted with Marching Cubes |
 
+The story continues with the trainer, stages 06–13, in the [training diary](training-diary.md).
+
 ---
 
 ## 1. Starting with a visible result
