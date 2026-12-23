@@ -24,6 +24,23 @@ configure_file(
     @ONLY
 )
 
+# Maya UI scripts, next to the .mll. The plug-in adds this folder to sys.path
+# and builds the "Gaussian Splatting" menu from gs_menu.py (see src/Main.cpp).
+# configure_file re-runs whenever a script changes, so builds pick up edits.
+set(GS_TRAINER_DIR "${CMAKE_SOURCE_DIR}/training")
+configure_file(
+    "${CMAKE_SOURCE_DIR}/src/scripts/train_gs_ui.py"
+    "${CMAKE_CURRENT_BINARY_DIR}/scripts/train_gs_ui.py"
+    @ONLY
+)
+foreach(script gs_menu.py splat_to_mesh.py)
+    configure_file(
+        "${CMAKE_SOURCE_DIR}/src/scripts/${script}"
+        "${CMAKE_CURRENT_BINARY_DIR}/scripts/${script}"
+        COPYONLY
+    )
+endforeach()
+
 # Maya is built with /MD
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreadedDLL")
 

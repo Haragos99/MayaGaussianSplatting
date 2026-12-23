@@ -203,4 +203,5 @@ def show():
     return _window_instance
 
 
-show()
+if __name__ == "__main__":
+    show()
