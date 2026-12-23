@@ -5,6 +5,10 @@
 
 How the finished trainer works is explained in [training-guide.md](training-guide.md); how to use it from Maya is in [training-in-maya.md](training-in-maya.md).
 
+All pictures use the **Myself 1** capture, 117 photos of one person taken on a circle around the head. Many of them were made later, by running the code of an old commit again, so they show what the trainer drew at that stage.
+
+The same experiments were also run on a second capture, **Myself 2**: 137 photos of the same person at a desk in an office. Where Me2 shows something MeSP cannot (stage 9), it has its own picture; everywhere else one sentence says the result was the same. All Me2 pictures are in [`resources/doc_res/training_me2/`](../resources/doc_res/training_me2).
+
 ---
 
 ## At a glance
@@ -38,13 +42,21 @@ COLMAP stores each pose as **world-to-camera**. The camera centre is therefore $
 
 **Development lesson:** in a pipeline that ends in an optimizer, a wrong camera does not crash anything. It just never trains. A visual check of the input is worth building before anything else.
 
-<!-- IMAGE: training/diary_06_projection.png - COLMAP points projected onto a photo (dots on the matching features)
 <img src="../resources/doc_res/training/diary_06_projection.png" alt="COLMAP points projected onto a photo" width="900">
--->
 
-<!-- IMAGE: training/diary_06_scene.png - 3D plot of the point cloud and the camera positions
-<img src="../resources/doc_res/training/diary_06_scene.png" alt="3D plot of points and cameras" width="900">
--->
+*The check that matters (`84a1df0`). Left: the projected points alone, as the old script showed them. Right: the same pixels over the photo. The dots follow the hair, the face and the shoulders, so the pose and the lens parameters are being read correctly. A point $X$ goes to camera space with $X_c = R X + t$ (+X right, +Y down, +Z forward) and then to pixels with $u = f_x X_c / Z_c + c_x$, $v = f_y Y_c / Z_c + c_y$.*
+
+One correct view can be luck, for example if the error happens to vanish at the front, so cameras from the side, the profile and above must line up too.
+
+<img src="../resources/doc_res/training/diary_06_scene.png" alt="3D plot of the point cloud and the camera positions" width="900">
+
+*Points and camera centres in one plot (`84a1df0`). The 10,895 points reach tens of units away from the head (the room); COLMAP's units are arbitrary, so only the proportions mean anything. Zoomed in (right), the 117 cameras form a closed ring around the subject, which is the path the capture was walked. With $t$ used as the camera centre instead of $-R^{\mathsf{T}} t$, this ring falls apart.*
+
+<img src="../resources/doc_res/training/diary_06_wrong_pose.png" alt="Correct and wrong use of the COLMAP translation" width="900">
+
+*The same photo and the same 3D points. Left: $X_c = R X + t$, and 7,512 points land on the head, shoulders and room. Right: $t$ treated as the camera position, $X_c = R (X - t)$. Only 528 points stay in the frame and none of them sit on the face. Nothing crashes, which is why this has to be checked by eye.*
+
+On **Me2** the same checks pass: COLMAP found 30,161 points, almost three times as many as for MeSP because the office has far more texture, the projected points line up from every camera, and the 137 cameras surround the subject.
 
 ---
 
@@ -67,9 +79,21 @@ A maximum splat radius (`0fa3798`) kept a few huge splats from landing in every 
 
 **Development lesson:** keeping a slow, obvious reference implementation next to the fast one paid off many times later, every time the fast one had to be changed.
 
-<!-- IMAGE: training/diary_07_first_render.png - the first render of the starting splats from one camera, next to the photo
-<img src="../resources/doc_res/training/diary_07_first_render.png" alt="First render of the starting splats" width="900">
--->
+### Notes: the first render was a flat brown frame
+
+The first image out of the renderer had no head in it at all, only one colour.
+
+The NumPy renderer (`a49e9a9`) and the PyTorch renderer (`368389f`) gave the same brown frame, which showed that the port was faithful and that the cause was shared by both.
+
+A splat's size on screen grows like $f s / Z_c$ (focal length × world size / depth). The near plane was 0.01, so a splat 0.019 units in front of a lens was still drawn, with a radius of about 20 million pixels. It covered every pixel with its own colour.
+
+<img src="../resources/doc_res/training/diary_07_brown_screen.png" alt="The brown frame explained step by step" width="900">
+
+*1: the committed code. 2: near plane at 0.2, which removes the giant splats, but splats starting at opacity 0.5 still form a fog. 3: the stage 10 code (near 0.2, opacity 0.1, clamped Jacobian, sizes from the 3 nearest neighbours), still untrained, with a faint head. 4: the photo.*
+
+The full fix only arrived in [stage 10](#10-training-like-3dgs).
+
+**Me2** gives the same flat frame on all 137 views: the nearest splat is 0.021 units in front of the lens and is drawn with a radius of about 16 million pixels.
 
 ---
 
@@ -88,11 +112,27 @@ With a renderer in place, the loop could be closed: load the photos at a chosen 
 
 Stage 10 went back to one shuffled photo per iteration.
 
+Running both loops again side by side shows the difference. (This re-run used smaller images, so its iterations are faster than the 6 s above.)
+
+<img src="../resources/doc_res/training/diary_08_all_views_vs_one.png" alt="PSNR over training time for both loops" width="900">
+
+*Same data, same GPU (RTX 3060 Ti). All 117 photos per iteration: 60 optimizer steps and 14.5 dB after 174 s. One photo per iteration: 3,000 steps and 24.1 dB after 79 s. PSNR here is measured on 15 training photos.*
+
+A step on all photos has a cleaner gradient, but it costs 117 renders and Adam moves each parameter by about one learning rate either way. Fifty times more steps matter far more than a less noisy direction.
+
 **Development lesson:** when following a paper, the schedule and the loop structure belong together. Changing one silently invalidates the other.
 
-<!-- IMAGE: training/diary_08_first_model.png - the first trained model, as a preview (target / render / error) or in Maya
-<img src="../resources/doc_res/training/diary_08_first_model.png" alt="First trained model" width="900">
--->
+### Notes: the first model only knew three photos
+
+The first end-to-end run (`afe619d`) was deliberately small: **3 photos, 5,000 splats**, images 256 px on the long side. On those photos it looked like a success.
+
+On a training photo the loss fell from 0.362 to 0.017, and the error image turned almost black by iteration 1000.
+
+<img src="../resources/doc_res/training/diary_08_three_views_overfit.png" alt="Renders of a trained photo and three unseen photos" width="900">
+
+*The same model from other cameras. The trained view scores 34.2 dB and a nearby photo 27.5 dB, but the side views fall to about 12 dB and show only fog. The model had memorised the front of the head, not reconstructed it. This is why [held-out test photos](training-guide.md#13-measuring-quality) were added later.*
+
+On **Me2** the numbers say the same. All 137 photos per iteration: 50 steps and 14.7 dB after about 165 s. One photo per iteration: 3,000 steps and 22.3 dB after about 153 s. PSNR is measured on 18 training photos. The first 3-photo model overfits on Me2 the same way as on MeSP: 24.2 dB on the trained view, 17.9 dB on a nearby photo, 12.3 and 9.1 dB from the side.
 
 ---
 
@@ -113,9 +153,17 @@ Adam keeps two running averages for every parameter of every splat. When densifi
 
 The training README (`b0da4bf`) recorded the state of the trainer at this point.
 
-<!-- IMAGE: training/diary_09_tile_seams.png - render with the square tile artifacts, next to the fixed render
-<img src="../resources/doc_res/training/diary_09_tile_seams.png" alt="Tile seams before and after the fix" width="900">
--->
+<img src="../resources/doc_res/training/diary_09_tile_seams.png" alt="Tile seams with the cap, without it, and their difference" width="900">
+
+*The same 29,213 splats, the same view. Left: at most 256 splats per tile (`b27fc1b`). An overfull tile silently drops the rest while its neighbour keeps them, so the image breaks along the 16 px grid. Middle: cap removed. Right: difference ×8. The streaks that remain in the middle image are the badly placed splats of that early model, not a rasterizer fault.*
+
+### Notes: the first densification made things worse
+
+The first densification (`b27fc1b`) is shown on the second capture (**Me2**).
+
+<img src="../resources/doc_res/training_me2/diary_09_densification.png" alt="Photo, no densification and the first densification, Me2" width="900">
+
+*12 photos, 1000 iterations, 256 px. On Me2 the first densification (`b27fc1b`) made the model worse: 46,001 splats and a loss of 0.1182, against 5,000 splats and 0.0533 without it (`6a03dac`). The extra splats overflow the 256-per-tile cap, and the unseeded splits scatter them. These are exactly the two problems fixed in `3fcffff`. That commit cannot be run as committed (`rasterize_tiles()` rejects its `alpha_min` argument), so its result is not shown.*
 
 ---
 
@@ -162,13 +210,21 @@ The fix: screen-size pruning is **off by default** (as in gsplat), and can be sw
 
 **Development lesson:** a rule with a fixed pixel threshold does not mean the same thing at another resolution. Thresholds should be relative to the image or the scene.
 
-<!-- IMAGE: training/diary_10_collapse.png - preview at iteration 700 and 1300 of the collapsed run, and the fixed run at 1300
-<img src="../resources/doc_res/training/diary_10_collapse.png" alt="Splat collapse and fix" width="900">
--->
+<img src="../resources/doc_res/training/diary_10_collapse.png" alt="Collapsed run and fixed run at iterations 700, 900 and 1300" width="900">
 
-<!-- IMAGE: training/diary_10_psnr_curve.png - test PSNR over iterations, before and after the fix
-<img src="../resources/doc_res/training/diary_10_psnr_curve.png" alt="Test PSNR before and after the fix" width="900">
--->
+*Top: screen-size pruning on. Bottom: the fixed trainer. Both are identical at iteration 700. By 900 the top run has deleted the large splats that made up the background and parts of the face, so black shows through. More splats grow back (48,924 at 1300), but the large ones keep being deleted.*
+
+### Notes: what spherical harmonics add
+
+With the collapse fixed, the view-dependent colour ported in this stage could be judged on a trained model.
+
+Switching bands 1–3 off after training makes pale haze appear beside the face, because the optimizer relied on them to hide or tint splats depending on the direction. (This is not the same as training with SH degree 0.) The side-by-side picture is in the [training guide](training-guide.md#9-view-dependent-colour).
+
+### Notes: a full run after the fix
+
+In a 7000-iteration run with the fixed trainer, the dark frame at 3000 is not the collapse coming back: it is measured right after the opacity reset, and by 4000 the image is better than before (27.5 dB). The pictures of every 1000 iterations are in the [training guide](training-guide.md#7-one-iteration).
+
+On **Me2** the collapse reproduces with the settings from before the fix (screen-size pruning at 20 px, opacity reset at 800). Both runs are identical up to iteration 700 (22.7 dB). At 900, one round prunes 27,210 splats, 12,658 of them by screen size, and test PSNR falls to 7.6 dB. At 1300 the broken run is at 8.8 dB and the current settings at 26.1 dB (18 held-out photos). The run with the current settings matches the log of the Me2 training run exactly at 500 and 1000 iterations (21.15 and 24.69 dB).
 
 ---
 
@@ -192,9 +248,13 @@ The new `clean` command writes a filtered copy and never touches the trained fil
 
 A thin haze directly around the head remains: it is inside the crop and visible in the photos, so a filter cannot tell it apart from the subject. Removing it needs changes to training (masked photos or the MCMC strategy).
 
-<!-- IMAGE: training/diary_11_clean.png - the model in Maya before clean, after clean, and after clean with crop
-<img src="../resources/doc_res/training/diary_11_clean.png" alt="Clean before and after, in Maya" width="900">
--->
+<img src="../resources/doc_res/training/diary_11_outside_view.png" alt="The trained and cleaned models seen from further away" width="900">
+
+*The camera moved 2.2× further from the subject than any photo. The trained model and the plain `clean` result look almost the same: what blocks the view is solid, well-seen room geometry, which the opacity and contribution filters are right to keep. Only `--crop-radius` removes it. Plain `clean` mainly buys a smaller file (46.2 → 18.4 MB).*
+
+On **Me2** the result is the same: 286,311 splats → `clean`: 139,842 → `clean --crop-radius 0.5`: 33,128. Plain `clean` keeps the room and the pale haze in front of the desk, and only the crop removes them, leaving the person cleanly.
+
+Side by side from the photo positions and from 40° to the side: see the [training guide](training-guide.md#16-cleaning-for-maya).
 
 ---
 
@@ -244,13 +304,9 @@ On the Maya side, the plugin creates a **Gaussian Splatting** menu when it loads
 
 **Development lesson:** a file-based protocol between two processes is simple and robust, but every file that one side writes while the other reads has to be replaced atomically, and on Windows even the rename has to expect a reader.
 
-<!-- IMAGE: training/diary_13_panel.png - Maya with the training panel docked and a model updating in the viewport
-<img src="../resources/doc_res/training/diary_13_panel.png" alt="Training panel in Maya" width="900">
--->
+<img src="../resources/doc_res/training/maya_training_overview.png" alt="Maya with the training panel and a splat model in the viewport" width="900">
 
-<!-- IMAGE: training/diary_13_menu.png - the Gaussian Splatting menu
-<img src="../resources/doc_res/training/diary_13_menu.png" alt="Gaussian Splatting menu" width="600">
--->
+*The **Gaussian Splatting** menu in the menu bar, the training panel at iteration 150 of 7000 with its target / render / error preview, and a splat locator in the viewport. This run is on a second capture (an office, 30,161 starting splats). The viewport shows the uncleaned model, so the room and the haze surround the subject.*
 
 ---
 
@@ -262,5 +318,4 @@ The project can now go from photos to splats in Maya without leaving Maya: COLMA
 
 - **Speed:** a custom CUDA kernel for the rasterizer, since every pixel is currently plain PyTorch.
 - **Quality:** Mip-Splatting's 3D size filter, and AbsGS-style densification.
-- **Haze around the subject:** training on masked photos.
 - **Workflow:** running `clean` from the Maya panel.

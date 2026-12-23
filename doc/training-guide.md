@@ -5,6 +5,8 @@
 
 The trainer is the `gstrain` package in [`training/`](../training). It is plain Python and PyTorch with no Maya dependency, and it can be started from the command line or from the Maya training panel ([training-in-maya.md](training-in-maya.md)). The history of how it was built is in [training-diary.md](training-diary.md).
 
+The pictures use the **MeSP** capture (117 photos around one person's head) unless they say otherwise. The results and a [second scene](#results-and-a-second-scene) are shown at the end.
+
 ---
 
 ## At a glance
@@ -36,9 +38,9 @@ COLMAP project -> photos + cameras -> starting splats
     -> point_cloud.ply -> (optional) clean -> Maya
 ```
 
-<!-- IMAGE: training/00_pipeline.png - diagram of the whole pipeline, photos to Maya
-<img src="../resources/doc_res/training/00_pipeline.png" alt="Training pipeline" width="900">
--->
+<img src="../resources/doc_res/training/00_pipeline.png" alt="Pipeline from photos to a cleaned model in Maya" width="900">
+
+*The whole pipeline on real data. The starting splats (3) look like fog; everything recognisable in 4 and 5 was learned by the optimizer.*
 
 ---
 
@@ -69,9 +71,13 @@ Check what a project contains before training:
 
 **Code:** [`colmap.py`](../training/gstrain/colmap.py), [`cameras.py`](../training/gstrain/cameras.py)
 
-<!-- IMAGE: training/01_colmap_input.png - COLMAP sparse points with the camera positions around the subject
 <img src="../resources/doc_res/training/01_colmap_input.png" alt="COLMAP points and cameras" width="900">
--->
+
+*COLMAP's output for MeSP: 10,895 sparse points and 117 cameras (blue, the arrow is the viewing direction). The points are dense on the head, where there is texture, and thin on the plain wall.*
+
+### Why COLMAP matters so much
+
+Everything after this step trusts COLMAP. The points are where the splats start, and the poses decide which pixel each splat is compared with. The optimizer moves splats, never cameras, so an error here cannot be trained away. Check it before training: project the points through each camera onto its photo. The dots must follow the hair, the face and the shoulders from every direction. With the translation used wrongly ($t$ as the camera position instead of $X_c = R X + t$) only 528 of 7,512 points stay in the frame, and none sit on the face. Nothing crashes, so this has to be checked by eye. The pictures of both cases are in the [training diary, stage 6](training-diary.md#6-reading-colmap).
 
 ---
 
@@ -91,9 +97,9 @@ Before training, every photo is turned into a clean training target.
 
 **Code:** [`dataset.py`](../training/gstrain/dataset.py), [`undistort.py`](../training/gstrain/undistort.py)
 
-<!-- IMAGE: training/02_undistort.png - a photo before and after rectification, with the difference
 <img src="../resources/doc_res/training/02_undistort.png" alt="Lens rectification" width="900">
--->
+
+*The two photos look the same to the eye; the difference ×4 does not. It is zero at the centre and grows toward the corners, where thin edges such as the door frame and the coats light up.*
 
 ---
 
@@ -117,9 +123,9 @@ With `--strategy mcmc` the start is different: opacity 0.5 and size × 0.1 (poin
 
 **Code:** [`model.py`](../training/gstrain/model.py), `scene_extent` in [`train.py`](../training/gstrain/train.py)
 
-<!-- IMAGE: training/03_initial_splats.png - render of the starting splats before any training
-<img src="../resources/doc_res/training/03_initial_splats.png" alt="Starting splats" width="900">
--->
+<img src="../resources/doc_res/training/03_initial_splats.png" alt="Starting splats from two cameras" width="900">
+
+*Middle: what the optimizer starts with. Large, faint, overlapping splats average into a fog. Right: the same splats shrunk to 1/5 and made opaque, only to show where they are. That variant is not used for training.*
 
 ---
 
@@ -142,6 +148,8 @@ $$\Sigma = R S S^{\mathsf{T}} R^{\mathsf{T}}$$
 These stored values are also what goes into the `.ply` file. That is why the Maya plugin applies the same activations when it loads a file.
 
 **Code:** [`model_torch.py`](../training/gstrain/model_torch.py), [`geometry/`](../training/gstrain/geometry)
+
+What the optimizer actually produces in a trained model: **opacity** piles up at both ends: many splats are almost transparent (haze, removed by [`clean`](#16-cleaning-for-maya)) and a smaller group is almost solid. **Size** is spread over several powers of ten, which is why it is stored as a logarithm. **Shape**: the longest axis is typically a few times the shortest, so most splats are flat or stretched ellipsoids, not spheres.
 
 ---
 
@@ -167,9 +175,9 @@ $$C = \sum_i c_i \, \alpha_i \, T_i + T_{\text{final}} \cdot \text{background}, 
 
 **Code:** [`render/`](../training/gstrain/render): `projection.py`, `covariance.py`, `binning.py`, `rasterizer.py`, `renderer_torch.py`
 
-<!-- IMAGE: training/05_render_stages.png - one view: projected centres, ellipses, tile grid, final image
 <img src="../resources/doc_res/training/05_render_stages.png" alt="Render stages" width="900">
--->
+
+*The four stages for one view of a trained model. In the tile map, the head's outline and hair need the most splats (up to 1,524 in one tile), the plain wall very few (78). This uneven load is why a fixed per-tile limit caused [square artifacts](training-diary.md#9-densification).*
 
 ---
 
@@ -189,6 +197,10 @@ With the MCMC strategy, two small penalties are added (point 11).
 | `lambda_dssim` in `TrainConfig` | 0.2 | Weight of the SSIM part |
 
 **Code:** [`loss.py`](../training/gstrain/loss.py)
+
+<img src="../resources/doc_res/training/06_training_curves.png" alt="Loss and test PSNR over a 7000-iteration run" width="900">
+
+*Top: the loss. The pale line jumps because each value comes from a different photo; the dark line is its running mean. Bottom: PSNR on the held-out photos, measured every 500 iterations. Both show the opacity reset at 3000: the loss spikes and PSNR falls to 6.5 dB, then both recover. Dotted lines mark new colour bands.*
 
 ---
 
@@ -212,9 +224,13 @@ One photo per iteration is the 3DGS way. An early version rendered all photos ev
 
 **Code:** `train()` and `ViewSampler` in [`train.py`](../training/gstrain/train.py)
 
-<!-- IMAGE: training/07_progress.png - the same test view at iteration 500, 2000 and 7000
-<img src="../resources/doc_res/training/07_progress.png" alt="Training progress" width="900">
--->
+On the same held-out view, most of the gain comes while splats are being added: +6.3 dB from iteration 500 to 2000, then +3.0 dB over the remaining 5000 iterations.
+
+### Comparing iteration steps
+
+<img src="../resources/doc_res/training/07_iteration_steps.png" alt="The same held-out view at every 1000 iterations" width="900">
+
+*One test photo (top left) and the model's render of it as training goes on. **1000:** the face is there, the wall and door are still smeared. **2000:** edges are sharp. **3000:** measured right after the opacity reset, so almost everything is transparent. This is expected. **4000 to 7000:** the splat count no longer changes (195,264), and the remaining splats are only refined, from 27.5 to 28.6 dB.*
 
 ---
 
@@ -234,6 +250,8 @@ Each parameter group moves at its own speed (the 3DGS values):
 The position rate is the only one that decays: big moves early, fine adjustment at the end. It is multiplied by the scene extent (point 3), so it means the same in any unit.
 
 **Code:** `TrainConfig`, `create_optimizer` and `update_position_lr` in [`train.py`](../training/gstrain/train.py)
+
+In a real run the position rate, as logged, falls from 9.0e-4 to 9.1e-6, a factor of 100. It is the same percentage drop every iteration, which is a straight line on a logarithmic axis. The values include the scene extent (about 5.6 for MeSP).
 
 ---
 
@@ -257,9 +275,9 @@ Training starts with degree 0 only and **adds one band every 1000 iterations**. 
 
 **Code:** [`sh.py`](../training/gstrain/sh.py), `oneup_sh_degree` in [`model_torch.py`](../training/gstrain/model_torch.py)
 
-<!-- IMAGE: training/09_sh_degree.png - the same view with SH degree 0 and degree 3
-<img src="../resources/doc_res/training/09_sh_degree.png" alt="SH degree 0 vs 3" width="900">
--->
+<img src="../resources/doc_res/training/diary_10_sh_bands.png" alt="Band 0 only, degree 3, and their difference" width="900">
+
+*A trained degree-3 model, drawn with only band 0 (left) and with all bands (middle). The difference ×4 (right) is strongest on skin and hair, where the light depends on the viewing direction. It shows what the higher bands hold; a model trained with `--sh-degree 0` would compensate differently.*
 
 ---
 
@@ -295,9 +313,11 @@ The schedule scales with the run length and is printed at the start of every run
 
 **Code:** [`densification.py`](../training/gstrain/densification.py), [`strategy.py`](../training/gstrain/strategy.py)
 
-<!-- IMAGE: training/10_densify.png - splat count over the run, with the densify rounds and the opacity reset marked
-<img src="../resources/doc_res/training/10_densify.png" alt="Densification over time" width="900">
--->
+<img src="../resources/doc_res/training/10_densify.png" alt="Splat count over a 7000-iteration run" width="900">
+
+*Splats grow from 10,895 in 33 rounds. The drop right after the opacity reset at iteration 3000 is the reset doing its job: splats that did not recover are pruned.*
+
+That one round removes more than a quarter of the splats (about 231k → 167k), enough to set off the warning below. In this run it was healthy: growth resumed and test PSNR reached 28.6 dB. Treat the warning as a prompt to check PSNR and the preview, not as proof of a collapse.
 
 ---
 
@@ -317,9 +337,11 @@ The schedule scales with the run length and is printed at the start of every run
 
 **Code:** [`strategy_mcmc.py`](../training/gstrain/strategy_mcmc.py)
 
-<!-- IMAGE: training/11_default_vs_mcmc.png - the same scene trained with default and with mcmc, with splat counts
-<img src="../resources/doc_res/training/11_default_vs_mcmc.png" alt="Default vs MCMC" width="900">
--->
+<img src="../resources/doc_res/training/11_default_vs_mcmc.png" alt="PSNR, splat count and renders for both strategies" width="900">
+
+*Office scene, same photos and image size, one run of each. **Top left:** test PSNR. `default` is ahead early but drops at its opacity reset; `mcmc` has no reset and climbs steadily. **Top right:** `default` grows fast and then prunes; `mcmc` grows by 5 % per round up to its cap of 300,000. **Bottom:** the same test view.*
+
+At iteration 4000 `default` leads (29.4 against 28.6 dB) but uses 286,311 splats against 166,318. `mcmc` reaches 31.5 dB at 7000. The `default` run was stopped at 4040, so this does not show which would win at 7000.
 
 ---
 
@@ -335,6 +357,10 @@ The result is a smaller `.ply` with little quality loss.
 | `--prune-finetune` | 500 | Fine-tune iterations after pruning |
 
 **Code:** `splat_contribution` and `prune_by_contribution` in [`strategy.py`](../training/gstrain/strategy.py)
+
+<img src="../resources/doc_res/training/12_contribution.png" alt="Cumulative contribution of splats sorted from weakest to strongest" width="900">
+
+*Measured on the trained MeSP model over its training photos. The curve stays near zero for a long time: the weakest half of the splats makes only 0.8 % of the images, while the strongest 10 % make over 80 %. This is why many splats can be removed with little visible change. Contribution is not the same as quality loss, so the fine-tune afterwards is still needed.*
 
 ---
 
@@ -365,9 +391,9 @@ They are computed every `--eval-every` iterations and at the end, written to `pr
 
 **Code:** `evaluate` in [`train.py`](../training/gstrain/train.py), [`preview.py`](../training/gstrain/preview.py)
 
-<!-- IMAGE: training/13_preview.png - a preview image from previews/: target / render / error x4
 <img src="../resources/doc_res/training/13_preview.png" alt="Preview image" width="900">
--->
+
+*Target, render and error ×4 on a held-out photo at iteration 7000. The error sits on edges and fine detail (hair, eyes, necklace); flat areas are almost black.*
 
 ---
 
@@ -397,6 +423,8 @@ Check a written file the way the Maya plugin will read it:
 ```
 
 **Code:** [`export_ply.py`](../training/gstrain/export_ply.py)
+
+Plotted from the side with +Y up as Maya shows it, the part of the MeSP capture that was walked over the head hangs *below* it in COLMAP coordinates. After the 180° rotation about X, $(x, y, z) \to (x, -y, -z)$, it is above.
 
 ---
 
@@ -430,6 +458,8 @@ Everything a run produces is in the output folder (`-m`). Several of these files
 
 **Code:** [`run_log.py`](../training/gstrain/run_log.py), [`cli.py`](../training/gstrain/cli.py), [`checkpoint.py`](../training/gstrain/checkpoint.py)
 
+The Maya panel reads these files while training runs: the progress bar and the metrics line come from `progress.jsonl`, the state text from `status.json`, the preview from `previews/latest.jpg`, and **Stop** creates the `STOP` file. A picture of the panel is in [training-in-maya.md](training-in-maya.md#5-buttons).
+
 ---
 
 ## 16. Cleaning for Maya
@@ -462,9 +492,29 @@ Result on the MeSP scene:
 
 **Code:** [`clean.py`](../training/gstrain/clean.py)
 
-<!-- IMAGE: training/16_clean.png - before / after clean, front view and 40 degrees to the side
 <img src="../resources/doc_res/training/16_clean.png" alt="Clean before and after" width="900">
--->
+
+*Top: from a photo position, plain `clean` removes 60 % of the splats with hardly a visible change. Bottom: orbited 40°. Cropping removes the room, but some haze stays around the head.*
+
+---
+
+## Results and a second scene
+
+<img src="../resources/doc_res/training/final_reference_vs_model.png" alt="Reference photos next to the trained models" width="900">
+
+*Two held-out photos of MeSP (never trained on), each next to a short run and a full run, both rendered at 480 px. Mean test PSNR over all 15 held-out photos: **25.3 dB** after 1,000 iterations at 240 px (18,895 splats) and **28.6 dB** after 7,000 iterations at 480 px (195,264 splats). The dB value under each picture is for that photo only.*
+
+The same pipeline on another capture: 137 photos of a person at a desk in an office. This run used the 7000-iteration schedule and was stopped at iteration 4040 with a test PSNR of 29.6 dB (286,311 splats). A `--strategy mcmc` run on the same photos reached 31.5 dB after the full 7000 iterations (300,000 splats), see [point 11](#11-density-control-mcmc-strategy).
+
+COLMAP found 30,161 points, almost three times as many as for MeSP, because the office has far more texture. The other steps behave as on MeSP. The lens is milder (`k1 = 0.014`, corner pixels move by 7 px). The 30,161 starting splats give the same brown-grey fog. The densification schedule is the same: 33 rounds and one reset at 3000, and stopping at 4040 lost no splats, since densification had ended at 3400. Test PSNR climbs 21.2 → 27.8 → 29.4 dB at iterations 500, 2000 and 4000.
+
+<img src="../resources/doc_res/training_me2/16_clean.png" alt="Clean before and after on the office scene" width="900">
+
+*286,311 splats (67.7 MB) → `clean`: 139,842 (33.1 MB) → `clean --crop-radius 0.5`: 33,128 (7.8 MB). The crop isolates the person cleanly here.*
+
+<img src="../resources/doc_res/training/07_office_steps.png" alt="Office scene at every 500 iterations" width="900">
+
+*Iteration steps on the office scene. **500:** the person is recognisable, the furniture is a blur. **1000 to 2500:** monitors, chair and shelf appear as splats are added. **3000:** the opacity reset. **4000:** 29.4 dB.*
 
 ---
 

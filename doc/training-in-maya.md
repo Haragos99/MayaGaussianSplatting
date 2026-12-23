@@ -45,9 +45,9 @@ Loading the plugin adds a **Gaussian Splatting** menu at the end of Maya's main 
 | Train from COLMAP... | Opens the training panel |
 | Splat to Mesh... | Converts the selected splat locator into a polygon mesh |
 
-<!-- IMAGE: training/maya_menu.png - the open Gaussian Splatting menu
-<img src="../resources/doc_res/training/maya_menu.png" alt="Gaussian Splatting menu" width="600">
--->
+<img src="../resources/doc_res/training/maya_menu_bar.png" alt="Maya menu bar with the Gaussian Splatting menu" width="900">
+
+*Where to find it: the menu bar after loading the plug-in, with **Gaussian Splatting** near the right end.*
 
 ---
 
@@ -67,9 +67,7 @@ While it runs:
 
 When it finishes, the status line says `done` and the final model is loaded into the locator.
 
-<!-- IMAGE: training/maya_panel_running.png - the panel during training, with the viewport showing the model
-<img src="../resources/doc_res/training/maya_panel_running.png" alt="Training panel while training" width="900">
--->
+The settings are greyed out while the run is active; **Stop**, **Load into Maya** and **Open log** stay available. A full Maya window during a run, with the panel, the preview and the not yet [cleaned](training-guide.md#16-cleaning-for-maya) locator in the viewport, is in the [training diary, stage 13](training-diary.md#13-training-from-maya).
 
 ---
 
@@ -113,6 +111,10 @@ Collapsed by default.
 | Trainer | `training/` | The folder that contains the `gstrain` package |
 | Extra args | — | Any other trainer option, for example `--cap-max 500000 --background random` |
 
+<img src="../resources/doc_res/training/maya_panel_settings.png" alt="Settings part of the training panel" width="423">
+
+*The three groups described above: **Scene** (the two folders), **Training** and **Maya**, with **Advanced** collapsed. The fields are greyed out because a run is active.*
+
 ---
 
 ## 5. Buttons
@@ -127,6 +129,10 @@ Collapsed by default.
 **Which locator gets loaded:** the selected splat locator if there is one, otherwise the one this run already uses, otherwise a new one.
 
 **Closing the panel does not stop training.** The run continues in the background; reopening the panel from the menu shows it again, including the progress so far.
+
+<img src="../resources/doc_res/training/maya_panel_progress.png" alt="Buttons, progress bar, metrics and preview" width="423">
+
+*During a run **Start training** is disabled. Below the buttons: iteration 150 of 7000, the state (`training`), loss, PSNR, splat count, SH degree and elapsed time, then the target | render | error preview.*
 
 ---
 
